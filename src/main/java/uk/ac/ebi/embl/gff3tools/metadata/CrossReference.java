@@ -11,6 +11,8 @@
 package uk.ac.ebi.embl.gff3tools.metadata;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.Setter;
@@ -34,6 +36,7 @@ public class CrossReference {
     @Getter(lombok.AccessLevel.NONE)
     private String primaryId;
 
+    @JsonIgnore
     public String getId() {
         for (String candidate : new String[] {id, pid, primaryId}) {
             if (candidate != null && !candidate.isBlank()) {
@@ -48,11 +51,15 @@ public class CrossReference {
         this.pid = pid;
     }
 
-    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public String getPrimaryId() {
+        return getId();
+    }
+
     public void setPrimaryId(String primaryId) {
         this.primaryId = primaryId;
     }
 
+    @JsonAlias("sid")
     private String secondaryId;
     private String source;
     private String url;
