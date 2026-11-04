@@ -137,11 +137,15 @@ final class MasterMetadataMapper {
             }
         }
 
-        // Version: ID line version and DT line version
+        // The sequence-region version takes precedence, then the master's sequence version,
+        // falling back to entry version for older masters.
         if (m.getVersion() != null) {
             entry.setVersion(m.getVersion());
-            if (sequenceRegion.accessionVersion().isEmpty()) {
-                sequence.setVersion(m.getVersion());
+        }
+        if (sequenceRegion.accessionVersion().isEmpty()) {
+            Integer sequenceVersion = m.getSequenceVersion() != null ? m.getSequenceVersion() : m.getVersion();
+            if (sequenceVersion != null) {
+                sequence.setVersion(sequenceVersion);
             }
         }
 
