@@ -38,8 +38,9 @@ import uk.ac.ebi.embl.gff3tools.validation.provider.TranslationState;
  * annotation, never between them. Translations are scoped to the relevant annotations.
  */
 @Slf4j
-@Builder
 public class GFF3File implements IGFF3Feature {
+
+    private static final String FASTA_DIRECTIVE = GFF3Directives.FASTA_LINE;
 
     GFF3Header header;
     GFF3Species species;
@@ -56,7 +57,7 @@ public class GFF3File implements IGFF3Feature {
      * @param header the {@code ##gff-version} directive, or null to omit it
      * @param species the {@code ##species} directive, or null to omit it
      * @param annotations the annotations this file contains; also the scope for its translations
-     * @param gff3FileReader reader over the source GFF3; its {@code ##FASTA} is copied only when
+     * @param gff3Reader reader over the source GFF3; its {@code ##FASTA} is copied only when
      *     {@code translationState} is null. May be null
      * @param fastaFilePath a translation FASTA, used only when the other sources give nothing for
      *     this file. May be null
@@ -67,11 +68,12 @@ public class GFF3File implements IGFF3Feature {
      * @param translationState translations from validation (submitted and generated). When set,
      *     these are the only translations written. May be null
      */
+    @Builder
     public GFF3File(
             GFF3Header header,
             GFF3Species species,
             List<GFF3Annotation> annotations,
-            GFF3FileReader gff3FileReader,
+            GFF3FileReader gff3Reader,
             Path fastaFilePath,
             boolean writeAnnotationFasta,
             List<ValidationException> parsingWarnings,
@@ -82,7 +84,7 @@ public class GFF3File implements IGFF3Feature {
         this.annotations = annotations;
         this.fastaFilePath = fastaFilePath;
         this.parsingWarnings = parsingWarnings;
-        this.gff3Reader = gff3FileReader;
+        this.gff3Reader = gff3Reader;
         this.writeAnnotationFasta = writeAnnotationFasta;
         this.translationState = translationState;
     }
@@ -217,7 +219,7 @@ public class GFF3File implements IGFF3Feature {
 
                 if (keepingRecord) {
                     if (!fastaSectionStartWritten) {
-                        writer.write("##FASTA\n");
+                        writer.write(FASTA_DIRECTIVE);
                         fastaSectionStartWritten = true;
                     }
                     writer.write(line);
