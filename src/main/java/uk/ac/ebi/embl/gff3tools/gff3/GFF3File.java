@@ -38,6 +38,7 @@ import uk.ac.ebi.embl.gff3tools.validation.provider.TranslationState;
  * annotation, never between them. Translations are scoped to the relevant annotations.
  */
 @Slf4j
+@Builder
 public class GFF3File implements IGFF3Feature {
 
     private static final String FASTA_DIRECTIVE = GFF3Directives.FASTA_LINE;
@@ -68,7 +69,6 @@ public class GFF3File implements IGFF3Feature {
      * @param translationState translations from validation (submitted and generated). When set,
      *     these are the only translations written. May be null
      */
-    @Builder
     public GFF3File(
             GFF3Header header,
             GFF3Species species,
