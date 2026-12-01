@@ -29,6 +29,7 @@ import uk.ac.ebi.embl.gff3tools.metrics.MetricsCollector;
 import uk.ac.ebi.embl.gff3tools.utils.Gff3Utils;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationContext;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationEngine;
+import uk.ac.ebi.embl.gff3tools.validation.builtin.FastaSectionReadableValidation;
 import uk.ac.ebi.embl.gff3tools.validation.provider.GFF3TranslationReaderProvider;
 import uk.ac.ebi.embl.gff3tools.validation.provider.SequenceRegionProvider;
 import uk.ac.ebi.embl.gff3tools.validation.provider.TaxonAccessionRegistry;
@@ -214,8 +215,23 @@ public class GFF3FileReader implements AutoCloseable {
             }
 
             validationEngine.executeExits();
+            failIfFastaUnreadableUnreported();
         } catch (IOException e) {
             throw new ReadException(e);
+        }
+    }
+
+    /**
+     * An unreadable {@code ##FASTA} loses every submitted protein, so the read fails unless
+     * {@code FASTA_SECTION_UNREADABLE} already reported it: the rule is off, a warning, its class is
+     * disabled, or the engine is read-only and runs no validations at all.
+     */
+    private void failIfFastaUnreadableUnreported() throws ReadException {
+        boolean wasAllreadyReportedUnreadable = validationEngine.getCollectedErrors().stream()
+                .anyMatch(error -> FastaSectionReadableValidation.RULE.equals(error.getValidationRule()));
+        if (!wasAllreadyReportedUnreadable) {
+            // Try reading, if fails will bubble up as ReadException.
+            translationReader.getTranslationOffsets();
         }
     }
 
@@ -275,7 +291,7 @@ public class GFF3FileReader implements AutoCloseable {
      * Records the feature's {@code ##FASTA} protein as its old translation in {@link TranslationState},
      * once per feature ID, so validation compares against it. Skipped without a state (a read-only
      * engine). A section that can't be read is skipped here; {@code FASTA_SECTION_UNREADABLE} reports
-     * it.
+     * it, or {@link #failIfFastaUnreadableUnreported()} fails the read when that rule doesn't.
      */
     private void recordFastaTranslation(GFF3Feature feature) {
         if (validationEngine == null || !validationEngine.getContext().contains(TranslationState.class)) {

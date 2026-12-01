@@ -757,4 +757,31 @@ public class ValidationCommandTest {
                 "FASTA_SECTION_UNREADABLE reports it before the output is written");
         assertFalse(Files.exists(outputFile), "no output is written for a failed validation");
     }
+
+    @Test
+    void validation_unreadableFastaWithRuleNotAnError_failsTheRead() throws Exception {
+        Path fasta = writeCdsSequenceFasta(tempDir);
+        Path gff3 = writeCdsGff3(tempDir, "", ">seq1|cds1\nMF1F\n");
+        Path outputFile = tempDir.resolve("output.gff3");
+
+        for (String severity : List.of("OFF", "WARN")) {
+            String rules = "FASTA_SECTION_UNREADABLE:" + severity;
+            assertEquals(
+                    10,
+                    executeValidation("validation", "--rules", rules, "--sequence", fasta.toString(), gff3.toString()),
+                    rules + " must not let an unreadable ##FASTA pass a report-only run");
+            assertEquals(
+                    10,
+                    executeValidation(
+                            "validation",
+                            "--rules",
+                            rules,
+                            "--sequence",
+                            fasta.toString(),
+                            gff3.toString(),
+                            outputFile.toString()),
+                    rules + " must not let an unreadable ##FASTA pass a run with output");
+            assertFalse(Files.exists(outputFile), rules + ": no output is written for a failed read");
+        }
+    }
 }
