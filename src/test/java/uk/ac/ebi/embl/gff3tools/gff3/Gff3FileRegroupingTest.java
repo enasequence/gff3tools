@@ -12,7 +12,9 @@ package uk.ac.ebi.embl.gff3tools.gff3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static uk.ac.ebi.embl.gff3tools.TestUtils.writeCdsGff3;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import uk.ac.ebi.embl.gff3tools.TestUtils;
+import uk.ac.ebi.embl.gff3tools.exception.ReadException;
 import uk.ac.ebi.embl.gff3tools.fftogff3.GFF3FileFactory;
 import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3FileReader;
 import uk.ac.ebi.embl.gff3tools.tsvconverter.TSVToGFF3Converter;
@@ -298,6 +301,17 @@ public class Gff3FileRegroupingTest {
 
             assertTrue(readOnly.getCollectedErrors().isEmpty(), "a validation ran during regrouping");
             assertTrue(readOnly.getParsingWarnings().isEmpty(), "a validation ran during regrouping");
+        }
+
+        @Test
+        @DisplayName("fails the read on an unreadable ##FASTA rather than dropping its proteins")
+        void unreadableFastaFailsTheRead() throws Exception {
+            Path source = writeCdsGff3(tempDir, "", ">seq1|cds1\nMF1F\n");
+
+            assertThrows(
+                    ReadException.class,
+                    () -> writeGroups(source, Map.of("seq1.gff3", List.of("seq1")), readOnlyEngine()));
+            assertFalse(Files.exists(tempDir.resolve("seq1.gff3")), "nothing is written after a failed read");
         }
 
         private Path writeViolations(ValidationEngine engine) throws Exception {
