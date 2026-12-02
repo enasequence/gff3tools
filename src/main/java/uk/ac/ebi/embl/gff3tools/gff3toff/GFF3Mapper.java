@@ -10,10 +10,7 @@
  */
 package uk.ac.ebi.embl.gff3tools.gff3toff;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -31,6 +28,8 @@ import uk.ac.ebi.embl.api.entry.qualifier.QualifierFactory;
 import uk.ac.ebi.embl.api.entry.reference.*;
 import uk.ac.ebi.embl.api.entry.sequence.Sequence;
 import uk.ac.ebi.embl.api.entry.sequence.SequenceFactory;
+import uk.ac.ebi.embl.api.validation.GlobalDataSetFile;
+import uk.ac.ebi.embl.api.validation.GlobalDataSets;
 import uk.ac.ebi.embl.gff3tools.exception.ReadException;
 import uk.ac.ebi.embl.gff3tools.exception.ValidationException;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Annotation;
@@ -66,16 +65,10 @@ public class GFF3Mapper {
             Set.of("environmental_sample", "germline", "macronuclear", "proviral", "rearranged", "transgenic", "focus");
 
     private static Set<String> loadSourceQualifiers() {
-        String path = "/uk/ac/ebi/embl/api/validation/data/feature-key-qualifiers.tsv";
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                Objects.requireNonNull(GFF3Mapper.class.getResourceAsStream(path), path), StandardCharsets.UTF_8))) {
-            return reader.lines()
-                    .filter(line -> line.startsWith("source\t"))
-                    .map(line -> line.split("\t")[1])
-                    .collect(Collectors.toUnmodifiableSet());
-        } catch (java.io.IOException e) {
-            throw new ExceptionInInitializerError(e);
-        }
+        return GlobalDataSets.getRows(GlobalDataSetFile.FEATURE_KEY_QUALIFIERS).stream()
+                .filter(row -> "source".equals(row.getString(0)))
+                .map(row -> row.getString(1))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     private final Map<String, String> qmap = ConversionUtils.getGFF32FFQualifierMap();
@@ -264,8 +257,23 @@ public class GFF3Mapper {
                                         && source.getQualifiers(qualifierName).isEmpty()) {
                                     source.addQualifier(qualifierFactory.createQualifier(qualifierName));
                                 }
-                            } else {
+                            } else if ("organelle".equals(qualifierName)) {
+                                mapChromosomeLocation(value, source);
+                            } else if (source.getQualifiers(qualifierName).stream()
+                                    .noneMatch(q -> Objects.equals(q.getValue(), value))) {
                                 source.addQualifier(qualifierFactory.createQualifier(qualifierName, value));
+                                if ("mol_type".equals(qualifierName)) {
+                                    entry.getSequence().setMoleculeType(value);
+                                } else if ("organism".equals(qualifierName)) {
+                                    Taxon taxon = source.getTaxon();
+                                    if (taxon == null) {
+                                        taxon = new TaxonFactory().createTaxon();
+                                        source.setTaxon(taxon);
+                                    }
+                                    if (taxon.getScientificName() == null) {
+                                        taxon.setScientificName(value);
+                                    }
+                                }
                             }
                         }
                     }

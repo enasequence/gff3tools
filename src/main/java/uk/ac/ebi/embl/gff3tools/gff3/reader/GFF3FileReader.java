@@ -388,7 +388,7 @@ public class GFF3FileReader implements AutoCloseable {
 
     // Keep non-numeric and out-of-range suffixes verbatim, as in TTENA-310.
     private static Optional<Integer> parseVersion(String value) {
-        if (value == null || !value.matches("[0-9]+")) {
+        if (value == null || !value.matches("0|[1-9][0-9]*")) {
             return Optional.empty();
         }
         try {

@@ -123,6 +123,52 @@ class GFF3MapperTest {
     }
 
     @Test
+    void landmarkFieldsAreSerializedAndDuplicatesAreRemoved() throws Exception {
+        String input = "##gff-version 3\n##sequence-region seq1 1 1000\n"
+                + "seq1\t.\tregion\t1\t1000\t.\t+\t.\tID=r;Is_circular=true;organism=Example organism;mol_type=genomic DNA;organelle=Chloroplast;note=one,one,two\n";
+        try (GFF3FileReader reader = new GFF3FileReader(
+                new ValidationEngineBuilder().build(), new StringReader(input), Path.of("input.gff3"))) {
+            reader.readHeader();
+            Entry entry = new GFF3Mapper(reader, new ValidationContext()).mapGFF3ToEntry(reader.readAnnotation());
+            SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
+            assertEquals(
+                    List.of("one", "two"),
+                    source.getQualifiers("note").stream()
+                            .map(Qualifier::getValue)
+                            .toList());
+            assertEquals("chloroplast", source.getQualifiers("organelle").get(0).getValue());
+            StringWriter output = new StringWriter();
+            new EmblEntryWriter(entry).write(output);
+            assertTrue(output.toString().contains("OS   Example organism"), output.toString());
+            assertTrue(
+                    output.toString()
+                            .lines()
+                            .anyMatch(line -> line.startsWith("ID   ") && line.contains("genomic DNA")),
+                    output.toString());
+        }
+    }
+
+    @Test
+    void leadingZeroVersionIsPreservedInDirectiveAndFeature() throws Exception {
+        String input = "##gff-version 3\n##sequence-region seq1.01 1 1000\n"
+                + "seq1.01\t.\tregion\t1\t1000\t.\t+\t.\tID=r;Is_circular=true;note=kept\n";
+        try (GFF3FileReader reader = new GFF3FileReader(
+                new ValidationEngineBuilder().build(), new StringReader(input), Path.of("input.gff3"))) {
+            reader.readHeader();
+            GFF3Annotation annotation = reader.readAnnotation();
+            assertEquals("seq1.01", annotation.getSequenceRegion().accessionId());
+            assertEquals("seq1.01", annotation.getFeatures().get(0).getSeqId());
+            Entry entry = new GFF3Mapper(reader, new ValidationContext()).mapGFF3ToEntry(annotation);
+            assertEquals(
+                    "kept",
+                    ((SourceFeature) entry.getFeatures().get(0))
+                            .getQualifiers("note")
+                            .get(0)
+                            .getValue());
+        }
+    }
+
+    @Test
     void landmarkFlagsRequireTrue() throws Exception {
         for (String value : List.of("false", "invalid", "TRUE")) {
             String input = "##gff-version 3\n##sequence-region seq1 1 1000\n"
@@ -237,20 +283,21 @@ class GFF3MapperTest {
     void circularLandmarkAttributesReachSource() throws Exception {
         MasterMetadata metadata = createFullMetadata();
         metadata.setTaxon("123");
+        metadata.setCommonName("shared");
         GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
         GFF3Feature region = new GFF3Feature(
                 Optional.of("r"), Optional.empty(), "seq1", Optional.empty(), ".", "region", 1, 1000, ".", "+", ".");
         region.setAttributeList("Is_circular", List.of("false"));
         region.setAttributeList("ID", List.of("r"));
         region.setAttributeList("Parent", List.of("p"));
-        region.setAttributeList("note", List.of("one, decoded", "two"));
-        region.setAttributeList("Dbxref", List.of("taxon:456", "BioSample:ABC"));
+        region.setAttributeList("note", List.of("common name: shared", "one, decoded", "one, decoded", "two"));
+        region.setAttributeList("Dbxref", List.of("taxon:123", "taxon:456", "BioSample:ABC", "BioSample:ABC"));
         annotation.addFeature(region);
         Entry entry = new GFF3Mapper(mockReader(), contextWith(providerFromMetadata(Map.of("seq1", metadata))))
                 .mapGFF3ToEntry(annotation);
         SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
         assertEquals(
-                List.of("one, decoded", "two"),
+                List.of("common name: shared", "one, decoded", "two"),
                 source.getQualifiers("note").stream().map(Qualifier::getValue).toList());
         assertEquals(
                 List.of("taxon:123", "BioSample:ABC"),
