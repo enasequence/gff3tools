@@ -11,8 +11,10 @@
 package uk.ac.ebi.embl.gff3tools.gff3.reader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.NonWritableChannelException;
@@ -248,7 +250,7 @@ class FastaSectionLocatorTest {
 
     @Test
     void streamEmptyReturnsMinusOne() throws IOException {
-        long offset = FastaSectionLocator.locateBufferBinarySearch(new java.io.ByteArrayInputStream(new byte[0]));
+        long offset = FastaSectionLocator.locateBufferBinarySearch(new ByteArrayInputStream(new byte[0]));
         assertEquals(-1L, offset);
     }
 
@@ -256,7 +258,7 @@ class FastaSectionLocatorTest {
     void streamNoFastaMarkerReturnsMinusOne() throws IOException {
         String content = "##gff-version 3\nchr1\t.\tgene\t1\t1000\t.\t+\t.\tID=gene1\n";
         long offset = FastaSectionLocator.locateBufferBinarySearch(
-                new java.io.ByteArrayInputStream(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)));
         assertEquals(-1L, offset);
     }
 
@@ -264,7 +266,7 @@ class FastaSectionLocatorTest {
     void streamFastaMarkerAtStartReturnsZero() throws IOException {
         String content = "##FASTA\n>seq1\nACDEFG\n";
         long offset = FastaSectionLocator.locateBufferBinarySearch(
-                new java.io.ByteArrayInputStream(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)));
         assertEquals(0L, offset);
     }
 
@@ -273,7 +275,7 @@ class FastaSectionLocatorTest {
         String content = "##gff-version 3\nchr1\t.\tgene\t1\t1000\t.\t+\t.\tID=gene1\n##FASTA\n>seq1\nACDEFG\n";
         long expected = content.indexOf("##FASTA");
         long offset = FastaSectionLocator.locateBufferBinarySearch(
-                new java.io.ByteArrayInputStream(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                new java.io.ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)));
         assertEquals(expected, offset);
     }
 
@@ -281,7 +283,7 @@ class FastaSectionLocatorTest {
     void streamFastaMarkerMidLineIsIgnored() throws IOException {
         String content = "##gff-version 3\nsome ##FASTA inline text\nchr1\t.\tgene\t1\t1000\t.\t+\t.\tID=gene1\n";
         long offset = FastaSectionLocator.locateBufferBinarySearch(
-                new java.io.ByteArrayInputStream(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                new java.io.ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)));
         assertEquals(-1L, offset);
     }
 
@@ -512,6 +514,176 @@ class FastaSectionLocatorTest {
         @Override
         public void close() throws IOException {
             delegate.close();
+        }
+    }
+
+    // ---- isValidOffset(InputStream, long) tests ----
+
+    @Test
+    void isValidOffset_correctOffset_returnsTrue() throws IOException {
+        String content = "##gff-version 3\nchr1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n##FASTA\n>s\nACGT\n";
+        long offset = content.indexOf("##FASTA");
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        assertTrue(FastaSectionLocator.isValidOffset(new ByteArrayInputStream(bytes), offset));
+    }
+
+    @Test
+    void isValidOffset_wrongOffset_returnsFalse() throws IOException {
+        String content = "##gff-version 3\nchr1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n##FASTA\n>s\nACGT\n";
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        assertFalse(FastaSectionLocator.isValidOffset(new ByteArrayInputStream(bytes), 0L));
+    }
+
+    @Test
+    void isValidOffset_offsetPastEnd_returnsFalse() throws IOException {
+        String content = "##gff-version 3\n";
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        assertFalse(FastaSectionLocator.isValidOffset(new ByteArrayInputStream(bytes), (long) bytes.length + 10));
+    }
+
+    @Test
+    void isValidOffset_partialMarker_returnsFalse() throws IOException {
+        byte[] bytes = "##FAST".getBytes(StandardCharsets.UTF_8);
+        assertFalse(FastaSectionLocator.isValidOffset(new ByteArrayInputStream(bytes), 0L));
+    }
+
+    // ---- locateBufferBinarySearch: lines split across read() calls ----
+
+    private static final int FOUR_MB = 4 * 1024 * 1024;
+    private static final String FEATURE_LINE = "chr1\t.\tgene\t1\t1000\t.\t+\t.\tID=gene1\n";
+    private static final String FASTA_TAIL = "##FASTA\n>chr1|gene1\nMKVLAAGIVG\n";
+
+    /** Annotation of exactly {@code length} bytes: a header, feature lines, and one padded feature line. */
+    private static String annotationOfLength(int length) {
+        StringBuilder sb = new StringBuilder("##gff-version 3\n");
+        String lastPrefix = "chr1\t.\tgene\t1\t1000\t.\t+\t.\tID=";
+        while (sb.length() + FEATURE_LINE.length() + lastPrefix.length() + 2 <= length) {
+            sb.append(FEATURE_LINE);
+        }
+        sb.append(lastPrefix);
+        sb.append("x".repeat(length - sb.length() - 1));
+        sb.append('\n');
+        assertEquals(length, sb.length());
+        return sb.toString();
+    }
+
+    @Test
+    void streamFastaMarkerSpanningTheFourMbBufferEdge_isFound() throws IOException {
+        // ##FASTA starts 3 bytes before the 4 MB edge: the first buffer ends with "##F",
+        // the second starts with "ASTA".
+        long expected = FOUR_MB - 3;
+        byte[] content = (annotationOfLength((int) expected) + FASTA_TAIL).getBytes(StandardCharsets.UTF_8);
+        tempFile = Files.createTempFile("fasta-edge", ".gff3");
+        Files.write(tempFile, content);
+
+        assertEquals(expected, FastaSectionLocator.locate(tempFile), "file search");
+        assertEquals(
+                expected,
+                FastaSectionLocator.locateBufferBinarySearch(new ByteArrayInputStream(content)),
+                "buffer search");
+    }
+
+    @Test
+    void streamShortReadSplittingAnyLine_stillFindsFastaMarker() throws IOException {
+        // A network stream may return fewer bytes than asked for, anywhere. Split the stream
+        // once at every possible position and check the marker is still found.
+        String text = "##gff-version 3\n" + FEATURE_LINE + FEATURE_LINE + FASTA_TAIL;
+        byte[] content = text.getBytes(StandardCharsets.UTF_8);
+        long expected = text.indexOf("##FASTA");
+
+        java.util.List<String> wrong = new java.util.ArrayList<>();
+        for (int split = 1; split < content.length; split++) {
+            long found = FastaSectionLocator.locateBufferBinarySearch(new ShortReadInputStream(content, split));
+            if (found != expected) {
+                wrong.add("split at " + split + " -> " + found);
+            }
+        }
+        assertTrue(wrong.isEmpty(), "expected " + expected + " but got: " + wrong);
+    }
+
+    @Test
+    void streamReadOneByteAtATime_stillFindsFastaMarker() throws IOException {
+        String text = "##gff-version 3\n" + FEATURE_LINE + FEATURE_LINE + FASTA_TAIL;
+        byte[] content = text.getBytes(StandardCharsets.UTF_8);
+
+        assertEquals(
+                text.indexOf("##FASTA"),
+                FastaSectionLocator.locateBufferBinarySearch(new MaxReadInputStream(content, 1)));
+    }
+
+    @Test
+    void streamFastaMarkerAtEndWithoutNewline_isFound() throws IOException {
+        String text = "##gff-version 3\n" + FEATURE_LINE + "##FASTA";
+        byte[] content = text.getBytes(StandardCharsets.UTF_8);
+
+        assertEquals(
+                text.indexOf("##FASTA"),
+                FastaSectionLocator.locateBufferBinarySearch(new MaxReadInputStream(content, 5)));
+    }
+
+    @Test
+    void streamLineLongerThanTheBuffer_isSkippedAndMarkerAfterItFound() throws IOException {
+        // one annotation line longer than the 4 MB buffer, then ##FASTA
+        String text = "##gff-version 3\n" + "x".repeat(FOUR_MB + 100) + "\n" + FASTA_TAIL;
+        byte[] content = text.getBytes(StandardCharsets.UTF_8);
+
+        assertEquals(
+                text.indexOf("##FASTA"),
+                FastaSectionLocator.locateBufferBinarySearch(new ByteArrayInputStream(content)));
+    }
+
+    @Test
+    void streamNoFastaMarkerReadInSmallPieces_returnsMinusOne() throws IOException {
+        String text = "##gff-version 3\n" + FEATURE_LINE.repeat(50);
+        byte[] content = text.getBytes(StandardCharsets.UTF_8);
+
+        assertEquals(-1L, FastaSectionLocator.locateBufferBinarySearch(new MaxReadInputStream(content, 7)));
+    }
+
+    /** Returns at most {@code max} bytes on every read(). */
+    private static final class MaxReadInputStream extends java.io.InputStream {
+        private final ByteArrayInputStream delegate;
+        private final int max;
+
+        MaxReadInputStream(byte[] content, int max) {
+            this.delegate = new ByteArrayInputStream(content);
+            this.max = max;
+        }
+
+        @Override
+        public int read() {
+            return delegate.read();
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) {
+            return delegate.read(b, off, Math.min(len, max));
+        }
+    }
+
+    /** Returns at most {@code firstRead} bytes on the first read(), then the rest normally. */
+    private static final class ShortReadInputStream extends java.io.InputStream {
+        private final ByteArrayInputStream delegate;
+        private int firstRead;
+
+        ShortReadInputStream(byte[] content, int firstRead) {
+            this.delegate = new ByteArrayInputStream(content);
+            this.firstRead = firstRead;
+        }
+
+        @Override
+        public int read() {
+            return delegate.read();
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) {
+            if (firstRead > 0) {
+                int n = delegate.read(b, off, Math.min(len, firstRead));
+                firstRead = 0;
+                return n;
+            }
+            return delegate.read(b, off, len);
         }
     }
 }

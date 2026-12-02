@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Directives;
 
 class Gff3MergerTest {
 
@@ -176,6 +177,119 @@ class Gff3MergerTest {
         assertTrue(result.contains("ID=g1"));
     }
 
+    // --- sources without a trailing newline ---
+
+    @Test
+    void fastaWithoutTrailingNewline_nextSourceFastaStartsOnNewLine() throws IOException {
+        String annoA = "##gff-version 3.1.26\nseqA\t.\tgene\t1\t100\t.\t+\t.\tID=gA\n";
+        String contentA = annoA + "##FASTA\n>seqA|gA\nMAA"; // no trailing newline
+        String annoB = "##gff-version 3.1.26\nseqB\t.\tgene\t1\t200\t.\t+\t.\tID=gB\n";
+        String contentB = annoB + "##FASTA\n>seqB|gB\nMKK\n";
+
+        String result =
+                merge(List.of(source("A", contentA, utf8Length(annoA)), source("B", contentB, utf8Length(annoB))));
+
+        assertTrue(result.contains("MAA\n>seqB|gB\n"), result);
+        assertFalse(result.contains("MAA>"), result);
+    }
+
+    @Test
+    void annotationWithoutTrailingNewline_nextSourceStartsOnNewLine() throws IOException {
+        String contentA = "##gff-version 3.1.26\nseqA\t.\tgene\t1\t100\t.\t+\t.\tID=gA"; // no trailing newline
+        String contentB = "##gff-version 3.1.26\nseqB\t.\tgene\t1\t200\t.\t+\t.\tID=gB\n";
+
+        String result = merge(List.of(source("A", contentA, -1L), source("B", contentB, -1L)));
+
+        assertTrue(result.contains("ID=gA\nseqB"), result);
+    }
+
+    @Test
+    void lastAnnotationWithoutTrailingNewline_fastaDirectiveOnOwnLine() throws IOException {
+        String annoA = "##gff-version 3.1.26\nseqA\t.\tgene\t1\t100\t.\t+\t.\tID=gA\n";
+        String contentA = annoA + "##FASTA\n>seqA|gA\nMAA\n";
+        String contentB = "##gff-version 3.1.26\nseqB\t.\tgene\t1\t200\t.\t+\t.\tID=gB"; // no trailing newline
+
+        String result = merge(List.of(source("A", contentA, utf8Length(annoA)), source("B", contentB, -1L)));
+
+        assertTrue(result.contains("ID=gB\n##FASTA\n"), result);
+    }
+
+    @Test
+    void sourcesEndingWithNewline_areCopiedUnchanged() throws IOException {
+        String annoA = "##gff-version 3.1.26\nseqA\t.\tgene\t1\t100\t.\t+\t.\tID=gA\n";
+        String contentA = annoA + "##FASTA\n>seqA|gA\nMAA\n";
+        String contentB = "##gff-version 3.1.26\nseqB\t.\tgene\t1\t200\t.\t+\t.\tID=gB\n";
+        String versionOnly = "##gff-version 3.1.26\n";
+
+        String result = merge(List.of(
+                source("A", contentA, utf8Length(annoA)), source("B", contentB, -1L), source("C", versionOnly, -1L)));
+
+        String expected = GFF3Directives.VERSION_LINE
+                + "seqA\t.\tgene\t1\t100\t.\t+\t.\tID=gA\n"
+                + "seqB\t.\tgene\t1\t200\t.\t+\t.\tID=gB\n"
+                + "##FASTA\n"
+                + ">seqA|gA\nMAA\n";
+        assertEquals(expected, result);
+    }
+
+    // --- source failures vs output failures ---
+
+    @Test
+    void missingVersionLine_isASourceFailure() {
+        String content = "seq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n";
+
+        MergeException e = assertThrows(MergeException.class, () -> merge(List.of(source("obj1", content, -1L))));
+
+        assertEquals("obj1", e.getObjectId());
+    }
+
+    @Test
+    void invalidVersionWithColon_isASourceFailure() {
+        String content = "##gff-version 3.1:.26\nseq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n";
+
+        MergeException e = assertThrows(MergeException.class, () -> merge(List.of(source("obj1", content, -1L))));
+
+        assertEquals("obj1", e.getObjectId());
+    }
+
+    @Test
+    void versionWithTrailingWhitespace_isAccepted() throws IOException {
+        String content = "##gff-version 3.1.26 \t\nseq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n";
+
+        assertTrue(merge(List.of(source("obj1", content, -1L))).contains("ID=g1"));
+    }
+
+    @Test
+    void sourceThatCannotBeOpened_isASourceFailure() {
+        MergeException e = assertThrows(MergeException.class, () -> merge(List.of(failingSource("broken"))));
+
+        assertEquals("broken", e.getObjectId());
+        assertTrue(e.getMessage().contains("broken"), e.getMessage());
+    }
+
+    @Test
+    void corruptFastaOffset_isASourceFailure() {
+        String content = "##gff-version 3\nseq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n##FASTA\n>seq1|g1\nMK\n";
+
+        assertThrows(MergeException.class, () -> merge(List.of(source("obj1", content, 20L))));
+    }
+
+    @Test
+    void outputThatCannotBeWritten_isNotASourceFailure() {
+        String content = "##gff-version 3\nseq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n";
+        java.io.OutputStream full = new java.io.OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("No space left on device");
+            }
+        };
+
+        IOException e = assertThrows(
+                IOException.class, () -> new Gff3Merger().merge(List.of(source("obj1", content, -1L)), full));
+
+        assertFalse(e instanceof MergeException, "a write failure must not be reported as a bad input");
+    }
+
     // --- temp file cleanup ---
 
     @Test
@@ -252,6 +366,29 @@ class Gff3MergerTest {
     }
 
     // --- helpers ---
+
+    private static long utf8Length(String text) {
+        return text.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private static Gff3MergeSource failingSource(String objectId) {
+        return new Gff3MergeSource() {
+            @Override
+            public String getObjectId() {
+                return objectId;
+            }
+
+            @Override
+            public InputStream openStream() throws IOException {
+                throw new IOException("simulated GridFS failure");
+            }
+
+            @Override
+            public long getFastaOffset() {
+                return -1L;
+            }
+        };
+    }
 
     private static int countOccurrences(String text, String token) {
         int count = 0;

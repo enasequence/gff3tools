@@ -455,7 +455,8 @@ public class GFF3FileReader implements AutoCloseable {
                 continue;
             }
 
-            Matcher m = VERSION_DIRECTIVE.matcher(line);
+            // Rule: trailing spaces/tabs after the version are ignored.
+            Matcher m = VERSION_DIRECTIVE.matcher(line.stripTrailing());
             if (m.matches()) {
                 GFF3Header header = new GFF3Header(m.group("version"));
                 // The version header is not a validation target; record the file's GFF3 spec

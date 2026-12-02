@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Directives;
 
 /**
  * Locates the byte offset of the {@code ##FASTA} directive in a GFF3 file using binary search.
@@ -39,6 +40,7 @@ public final class FastaSectionLocator {
 
     private static final int LINE_PROBE_BUFFER_SIZE = 8192;
     private static final int BUF_LARGE = 4 * 1024 * 1024; // 4 MB — used by buffer binary search
+    private static final byte[] FASTA_MARKER = GFF3Directives.FASTA.getBytes(StandardCharsets.UTF_8);
 
     private FastaSectionLocator() {}
 
@@ -54,6 +56,19 @@ public final class FastaSectionLocator {
     }
 
     /**
+     * Returns {@code true} if the bytes at {@code offset} in {@code in} are exactly
+     * {@code ##FASTA}. The stream is read from its current position; the caller is
+     * responsible for opening and closing it.
+     */
+    public static boolean isValidOffset(InputStream in, long offset) throws IOException {
+        long skipped = in.skip(offset);
+        if (skipped < offset) return false;
+        byte[] probe = new byte[FASTA_MARKER.length];
+        int read = in.readNBytes(probe, 0, probe.length);
+        return read == FASTA_MARKER.length && java.util.Arrays.equals(probe, FASTA_MARKER);
+    }
+
+    /**
      * Returns the byte offset of the {@code ##FASTA} directive by binary-searching within each
      * 4 MB buffer read from the stream. Each probe reads one complete line (~100 bytes) using the
      * same line-classification logic as {@link #locate(Path)} — annotation vs FASTA side — so only
@@ -62,18 +77,78 @@ public final class FastaSectionLocator {
      * <p>Used for the download fallback path when no stored offset is available. Consistently
      * 1.7×–2.5× faster than linear scan for files above 5 MB.
      *
+     * <p>Rule: only whole lines are searched. {@code read()} may stop anywhere — at the 4 MB edge or
+     * early, as network streams do — so the incomplete last line of each read is carried to the
+     * front of the buffer and searched with the next read. Otherwise a split {@code ##FASTA} line
+     * is never seen, and the tail of a split feature line is mistaken for a sequence line.
+     *
      * <p>The caller is responsible for opening and closing the stream.
      */
     public static long locateBufferBinarySearch(InputStream in) throws IOException {
         byte[] buf = new byte[BUF_LARGE]; // always 4MB, fewer buffers = fewer probe rounds
-        long bufferOffset = 0;
+        long bufferOffset = 0; // stream offset of buf[0], always a line start
+        int filled = 0; // bytes in buf, starting with the line carried over from the last read
+        boolean skippingLongLine = false;
         int n;
-        while ((n = in.read(buf)) != -1) {
-            long result = binarySearchInBuffer(buf, n, bufferOffset);
+        while ((n = in.read(buf, filled, buf.length - filled)) != -1) {
+            int scanFrom = filled; // the carried-over bytes hold no '\n', so scan only the new ones
+            filled += n;
+
+            if (skippingLongLine) {
+                // Rule: drop the rest of a line longer than the buffer, up to its '\n'.
+                int next = afterFirstNewline(buf, filled);
+                if (next == 0) {
+                    bufferOffset += filled;
+                    filled = 0;
+                    continue;
+                }
+                System.arraycopy(buf, next, buf, 0, filled - next);
+                bufferOffset += next;
+                filled -= next;
+                skippingLongLine = false;
+                scanFrom = 0;
+            }
+
+            int end = afterLastNewline(buf, scanFrom, filled);
+            if (end == 0) {
+                if (filled < buf.length) {
+                    continue; // no complete line yet: read more
+                }
+                // Rule: a line longer than the buffer cannot be ##FASTA, so it is skipped.
+                bufferOffset += filled;
+                filled = 0;
+                skippingLongLine = true;
+                continue;
+            }
+
+            long result = binarySearchInBuffer(buf, end, bufferOffset);
             if (result >= 0) return result;
-            bufferOffset += n;
+
+            System.arraycopy(buf, end, buf, 0, filled - end);
+            bufferOffset += end;
+            filled -= end;
+        }
+        // the last line of a stream that does not end with '\n'
+        if (filled > 0 && !skippingLongLine) {
+            return binarySearchInBuffer(buf, filled, bufferOffset);
         }
         return -1;
+    }
+
+    /** Index after the last {@code '\n'} in {@code buf[from, to)}, or 0 when there is none. */
+    private static int afterLastNewline(byte[] buf, int from, int to) {
+        for (int i = to - 1; i >= from; i--) {
+            if (buf[i] == '\n') return i + 1;
+        }
+        return 0;
+    }
+
+    /** Index after the first {@code '\n'} in {@code buf[0, len)}, or 0 when there is none. */
+    private static int afterFirstNewline(byte[] buf, int len) {
+        for (int i = 0; i < len; i++) {
+            if (buf[i] == '\n') return i + 1;
+        }
+        return 0;
     }
 
     private static long binarySearchInBuffer(byte[] buf, int len, long bufferOffset) {

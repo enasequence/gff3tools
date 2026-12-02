@@ -20,8 +20,8 @@ public final class GFF3Directives {
      * Matches a valid {@code ##gff-version} directive line, e.g. {@code ##gff-version 3.1.26}.
      * Accepts major-only ({@code 3}), major.minor ({@code 3.1}), or major.minor.patch ({@code 3.1.26}).
      */
-    public static final Pattern VERSION_DIRECTIVE = Pattern.compile(
-            "^##gff-version (?<version>(?<major>[0-9]+)(\\.(?<minor>[0-9]+)(:?\\.(?<patch>[0-9]+))?)?)\\s*$");
+    public static final Pattern VERSION_DIRECTIVE =
+            Pattern.compile("^##gff-version (?<version>(?<major>[0-9]+)(\\.(?<minor>[0-9]+)(\\.(?<patch>[0-9]+))?)?)$");
 
     /** The {@code ##FASTA} directive token, without a trailing newline. */
     public static final String FASTA = "##FASTA";

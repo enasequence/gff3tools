@@ -57,7 +57,9 @@ public class Gff3Merger {
      * @param sources the GFF3 documents to merge; must not be empty
      * @param out     destination stream; not closed by this method
      * @throws IllegalArgumentException if {@code sources} is empty
-     * @throws IOException              on any I/O failure, including temp-file creation
+     * @throws MergeException if a source cannot be opened or is not a valid GFF3 document
+     * @throws IOException on any other I/O failure, e.g. writing {@code out}, the temp
+     * file, or a source that fails part-way through being read
      */
     public void merge(List<? extends Gff3MergeSource> sources, OutputStream out) throws IOException {
         if (sources.isEmpty()) {
@@ -75,16 +77,18 @@ public class Gff3Merger {
             // Phase 1 + 2: stream annotations; spool FASTA sections to temp file
             try (OutputStream fastaOut = Files.newOutputStream(fastaTemp)) {
                 for (Gff3MergeSource source : sources) {
-                    long fastaOffset = source.getFastaOffset();
-                    try (InputStream in = source.openStream()) {
+                    long fastaOffset = fastaOffsetOf(source);
+                    try (InputStream in = openSource(source)) {
                         long versionLineBytes = skipVersionLine(in, source.getObjectId());
+                        // Rule: each copied section ends with '\n', so the next source's bytes never
+                        // join its last line (sources may not end with a newline).
                         if (fastaOffset < 0) {
-                            copy(in, out, buf);
+                            endLine(out, copy(in, out, buf));
                         } else {
                             long annotationBytes = fastaOffset - versionLineBytes;
-                            copyExact(in, out, annotationBytes, buf);
+                            endLine(out, copyExact(in, out, annotationBytes, buf));
                             verifyAndSkipFastaDirective(in, source.getObjectId(), fastaOffset);
-                            copy(in, fastaOut, buf);
+                            endLine(fastaOut, copy(in, fastaOut, buf));
                             anyFasta = true;
                         }
                     }
@@ -101,6 +105,28 @@ public class Gff3Merger {
 
         } finally {
             deleteTempFile(fastaTemp);
+        }
+    }
+
+    /** The source's {@code ##FASTA} offset; a failure to find it is a failure of that source. */
+    private static long fastaOffsetOf(Gff3MergeSource source) throws MergeException {
+        try {
+            return source.getFastaOffset();
+        } catch (IOException e) {
+            throw new MergeException(
+                    source.getObjectId(),
+                    "Failed to locate ##FASTA in " + source.getObjectId() + ": " + e.getMessage(),
+                    e);
+        }
+    }
+
+    /** Opens the source; a failure to open it (missing, access denied) is a failure of that source. */
+    private static InputStream openSource(Gff3MergeSource source) throws MergeException {
+        try {
+            return source.openStream();
+        } catch (IOException e) {
+            throw new MergeException(
+                    source.getObjectId(), "Failed to open " + source.getObjectId() + ": " + e.getMessage(), e);
         }
     }
 
@@ -143,13 +169,15 @@ public class Gff3Merger {
             return count;
         }
 
-        throw new IOException("Missing ##gff-version directive in " + objectId);
+        throw new MergeException(objectId, "Missing ##gff-version directive in " + objectId);
     }
 
     private void validateVersionDirective(String text, String objectId) throws IOException {
         if (!GFF3Directives.VERSION_DIRECTIVE.matcher(text).matches()) {
-            throw new IOException("Expected ##gff-version 3[.x[.y]] as first directive in " + objectId
-                    + " but found: \"" + text + "\"");
+            throw new MergeException(
+                    objectId,
+                    "Expected ##gff-version 3[.x[.y]] as first directive in " + objectId + " but found: \"" + text
+                            + "\"");
         }
     }
 
@@ -162,28 +190,49 @@ public class Gff3Merger {
             read += n;
         }
         if (read < actual.length || !Arrays.equals(actual, FASTA_MARKER)) {
-            throw new IOException("fastaOffset " + fastaOffset + " for " + objectId
-                    + " does not point to ##FASTA — stored offset is corrupt");
+            throw new MergeException(
+                    objectId,
+                    "fastaOffset " + fastaOffset + " for " + objectId
+                            + " does not point to ##FASTA — stored offset is corrupt");
         }
         int b;
         while ((b = in.read()) != -1 && b != '\n') {}
     }
 
-    private void copyExact(InputStream in, OutputStream out, long limit, byte[] buf) throws IOException {
+    /** Writes {@code '\n'} when {@code lastByte} is a written byte other than {@code '\n'}. */
+    private static void endLine(OutputStream out, int lastByte) throws IOException {
+        if (lastByte != -1 && lastByte != '\n') {
+            out.write('\n');
+        }
+    }
+
+    /** Copies at most {@code limit} bytes; returns the last byte written, or -1 if none. */
+    private int copyExact(InputStream in, OutputStream out, long limit, byte[] buf) throws IOException {
         long remaining = limit;
+        int lastByte = -1;
         while (remaining > 0) {
             int toRead = (int) Math.min(remaining, buf.length);
             int read = in.read(buf, 0, toRead);
             if (read == -1) break;
-            out.write(buf, 0, read);
+            if (read > 0) {
+                out.write(buf, 0, read);
+                lastByte = buf[read - 1] & 0xFF;
+            }
             remaining -= read;
         }
+        return lastByte;
     }
 
-    private void copy(InputStream in, OutputStream out, byte[] buf) throws IOException {
+    /** Copies until end of stream; returns the last byte written, or -1 if none. */
+    private int copy(InputStream in, OutputStream out, byte[] buf) throws IOException {
         int read;
+        int lastByte = -1;
         while ((read = in.read(buf)) != -1) {
-            out.write(buf, 0, read);
+            if (read > 0) {
+                out.write(buf, 0, read);
+                lastByte = buf[read - 1] & 0xFF;
+            }
         }
+        return lastByte;
     }
 }
