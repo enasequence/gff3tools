@@ -10,8 +10,12 @@
  */
 package uk.ac.ebi.embl.gff3tools.gff3toff;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.ac.ebi.embl.api.entry.Entry;
@@ -53,6 +57,26 @@ import uk.ac.ebi.ena.taxonomy.taxon.Taxon;
 import uk.ac.ebi.ena.taxonomy.taxon.TaxonFactory;
 
 public class GFF3Mapper {
+
+    // Use the same feature/qualifier definitions as sequencetools validation, not the
+    // master-source search-field subset (which excludes valid source qualifiers).
+    private static final Set<String> SOURCE_QUALIFIERS = loadSourceQualifiers();
+    private static final Set<String> CHROMOSOME_TYPES = Set.of("chromosome", "plasmid", "segment", "linkage_group");
+    private static final Set<String> SOURCE_FLAGS =
+            Set.of("environmental_sample", "germline", "macronuclear", "proviral", "rearranged", "transgenic", "focus");
+
+    private static Set<String> loadSourceQualifiers() {
+        String path = "/uk/ac/ebi/embl/api/validation/data/feature-key-qualifiers.tsv";
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                Objects.requireNonNull(GFF3Mapper.class.getResourceAsStream(path), path), StandardCharsets.UTF_8))) {
+            return reader.lines()
+                    .filter(line -> line.startsWith("source\t"))
+                    .map(line -> line.split("\t")[1])
+                    .collect(Collectors.toUnmodifiableSet());
+        } catch (java.io.IOException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
 
     private final Map<String, String> qmap = ConversionUtils.getGFF32FFQualifierMap();
     private final EntryFactory entryFactory = new EntryFactory();
@@ -177,15 +201,25 @@ public class GFF3Mapper {
                     .orElse(null);
             if (gff3Feature.getAttribute("Is_circular").isPresent()
                     && OntologyTerm.REGION.ID.equalsIgnoreCase(gff3Id)) {
-                // Landmark regions are not emitted as separate features; retain their source metadata.
+                // Preserve the historical presence-based suppression, including Is_circular=false.
+                // It is not itself a source qualifier or an instruction to change topology.
                 GFF3SequenceRegion sequenceRegion = gff3AnnotationRegion;
                 if (sequenceRegion != null
-                        && gff3Feature.getSeqId().equals(sequenceRegion.accessionId())
+                        && gff3Feature.accession().equals(sequenceRegion.accession())
                         && gff3Feature.getStart() == sequenceRegion.start()
                         && gff3Feature.getEnd() == sequenceRegion.end()) {
                     SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
+                    long landmarkChromosomeTypes = gff3Feature.getAttributeKeys().stream()
+                            .map(key -> qmap.getOrDefault(key, key))
+                            .filter(CHROMOSOME_TYPES::contains)
+                            .distinct()
+                            .count();
                     for (String key : gff3Feature.getAttributeKeys()) {
                         if (Set.of("ID", "Parent", "partial", "Is_circular").contains(key)) {
+                            continue;
+                        }
+                        String qualifierName = qmap.getOrDefault(key, key);
+                        if (!SOURCE_QUALIFIERS.contains(qualifierName) && !"linkage_group".equals(qualifierName)) {
                             continue;
                         }
                         List<String> values = gff3Feature.getAttributeList(key).orElse(List.of());
@@ -194,22 +228,46 @@ public class GFF3Mapper {
                                         .map(Qualifier::getValue)
                                         .filter(Objects::nonNull)
                                         .anyMatch(value -> value.startsWith("taxon:"))) {
-                            values = values.stream().filter(value -> !value.startsWith("taxon:")).toList();
+                            values = values.stream()
+                                    .filter(value -> !value.startsWith("taxon:"))
+                                    .toList();
                         }
-                        String qualifierName = qmap.getOrDefault(key, key);
-                        if (Set.of("organism", "mol_type", "chromosome").contains(qualifierName)) {
+                        if (CHROMOSOME_TYPES.contains(qualifierName)
+                                && (hasChromosomeQualifier(source) || landmarkChromosomeTypes > 1)) {
+                            continue;
+                        }
+                        if (Set.of(
+                                        "organism",
+                                        "mol_type",
+                                        "chromosome",
+                                        "plasmid",
+                                        "segment",
+                                        "linkage_group",
+                                        "organelle")
+                                .contains(qualifierName)) {
                             // Dedicated metadata wins. Only fill an absent singleton when the landmark
                             // supplies one unambiguous value; subsequent landmarks cannot override it.
                             if (!source.getQualifiers(qualifierName).isEmpty()) {
                                 continue;
                             }
-                            values = values.stream().filter(value -> value != null && !value.isBlank())
-                                    .distinct().toList();
+                            values = values.stream()
+                                    .filter(value -> value != null && !value.isBlank())
+                                    .distinct()
+                                    .toList();
                             if (values.size() != 1) {
                                 continue;
                             }
                         }
-                        source.addQualifiers(mapGFF3Attributes(key, values));
+                        for (String value : values) {
+                            if (SOURCE_FLAGS.contains(qualifierName)) {
+                                if ("true".equals(value)
+                                        && source.getQualifiers(qualifierName).isEmpty()) {
+                                    source.addQualifier(qualifierFactory.createQualifier(qualifierName));
+                                }
+                            } else {
+                                source.addQualifier(qualifierFactory.createQualifier(qualifierName, value));
+                            }
+                        }
                     }
                 }
                 return;
