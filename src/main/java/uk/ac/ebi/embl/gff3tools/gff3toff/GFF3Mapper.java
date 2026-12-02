@@ -74,6 +74,7 @@ public class GFF3Mapper {
     private final ValidationContext context;
     // Sequence length when circular, for unwrapping virtual coordinates; otherwise null.
     private Long circularSequenceLength;
+    private GFF3SequenceRegion gff3AnnotationRegion;
 
     public GFF3Mapper(GFF3FileReader gff3FileReader, ValidationContext context) {
         this(gff3FileReader, context, null);
@@ -102,6 +103,7 @@ public class GFF3Mapper {
         SourceFeature sourceFeature = this.featureFactory.createSourceFeature();
 
         GFF3SequenceRegion sequenceRegion = gff3Annotation.getSequenceRegion();
+        gff3AnnotationRegion = sequenceRegion;
         if (sequenceRegion != null) {
             entry.setPrimaryAccession(sequenceRegion.accessionId());
             sequence.setAccession(sequenceRegion.accessionId());
@@ -175,9 +177,41 @@ public class GFF3Mapper {
                     .orElse(null);
             if (gff3Feature.getAttribute("Is_circular").isPresent()
                     && OntologyTerm.REGION.ID.equalsIgnoreCase(gff3Id)) {
-                // Do not convert "region" features. These are added when doing EMBL->GFF3 mapping to
-                // represent circular topologies. The topology in the EMBL mapping will be provided
-                // by the fasta headers.
+                // Landmark regions are not emitted as separate features; retain their source metadata.
+                GFF3SequenceRegion sequenceRegion = gff3AnnotationRegion;
+                if (sequenceRegion != null
+                        && gff3Feature.getSeqId().equals(sequenceRegion.accessionId())
+                        && gff3Feature.getStart() == sequenceRegion.start()
+                        && gff3Feature.getEnd() == sequenceRegion.end()) {
+                    SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
+                    for (String key : gff3Feature.getAttributeKeys()) {
+                        if (Set.of("ID", "Parent", "partial", "Is_circular").contains(key)) {
+                            continue;
+                        }
+                        List<String> values = gff3Feature.getAttributeList(key).orElse(List.of());
+                        if ("db_xref".equals(qmap.getOrDefault(key, key))
+                                && source.getQualifiers("db_xref").stream()
+                                        .map(Qualifier::getValue)
+                                        .filter(Objects::nonNull)
+                                        .anyMatch(value -> value.startsWith("taxon:"))) {
+                            values = values.stream().filter(value -> !value.startsWith("taxon:")).toList();
+                        }
+                        String qualifierName = qmap.getOrDefault(key, key);
+                        if (Set.of("organism", "mol_type", "chromosome").contains(qualifierName)) {
+                            // Dedicated metadata wins. Only fill an absent singleton when the landmark
+                            // supplies one unambiguous value; subsequent landmarks cannot override it.
+                            if (!source.getQualifiers(qualifierName).isEmpty()) {
+                                continue;
+                            }
+                            values = values.stream().filter(value -> value != null && !value.isBlank())
+                                    .distinct().toList();
+                            if (values.size() != 1) {
+                                continue;
+                            }
+                        }
+                        source.addQualifiers(mapGFF3Attributes(key, values));
+                    }
+                }
                 return;
             }
             LOGGER.debug("Found GFF3ID: \"%s\" for feature \"%s\"".formatted(gff3Id, gff3FeatureName));

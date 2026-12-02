@@ -30,6 +30,7 @@ import uk.ac.ebi.embl.api.entry.sequence.Sequence;
 import uk.ac.ebi.embl.flatfile.writer.embl.EmblEntryWriter;
 import uk.ac.ebi.embl.gff3tools.exception.ReadException;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Annotation;
+import uk.ac.ebi.embl.gff3tools.gff3.GFF3Feature;
 import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3SequenceRegion;
 import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3FileReader;
 import uk.ac.ebi.embl.gff3tools.metadata.AuthorData;
@@ -87,6 +88,85 @@ class GFF3MapperTest {
         ValidationContext ctx = new ValidationContext();
         ctx.register(MasterMetadataProvider.class, provider);
         return ctx;
+    }
+
+    @Test
+    void circularLandmarkAttributesReachSource() throws Exception {
+        MasterMetadata metadata = createFullMetadata();
+        metadata.setTaxon("123");
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature region = new GFF3Feature(Optional.of("r"), Optional.empty(), "seq1", Optional.empty(),
+                ".", "region", 1, 1000, ".", "+", ".");
+        region.setAttributeList("Is_circular", List.of("false"));
+        region.setAttributeList("ID", List.of("r"));
+        region.setAttributeList("Parent", List.of("p"));
+        region.setAttributeList("note", List.of("one, decoded", "two"));
+        region.setAttributeList("Dbxref", List.of("taxon:456", "BioSample:ABC"));
+        annotation.addFeature(region);
+        Entry entry = new GFF3Mapper(mockReader(), contextWith(providerFromMetadata(Map.of("seq1", metadata))))
+                .mapGFF3ToEntry(annotation);
+        SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
+        assertEquals(List.of("one, decoded", "two"), source.getQualifiers("note").stream().map(Qualifier::getValue).toList());
+        assertEquals(List.of("taxon:123", "BioSample:ABC"), source.getQualifiers("db_xref").stream().map(Qualifier::getValue).toList());
+        assertTrue(source.getQualifiers("circular_RNA").isEmpty());
+        assertTrue(source.getQualifiers("ID").isEmpty());
+        assertTrue(source.getQualifiers("Parent").isEmpty());
+        assertEquals(1, entry.getFeatures().size());
+    }
+
+    @Test
+    void landmarkSingletonsRespectExistingMetadata() throws Exception {
+        MasterMetadata metadata = createMetadataWithChromosome("chromosome", "nucleus", "1");
+        metadata.setScientificName("Homo sapiens");
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature region = new GFF3Feature(Optional.of("r"), Optional.empty(), "seq1", Optional.empty(),
+                ".", "region", 1, 1000, ".", "+", ".");
+        region.setAttributeList("Is_circular", List.of("true"));
+        region.setAttributeList("organism", List.of("Other organism"));
+        region.setAttributeList("mol_type", List.of("genomic DNA", "other DNA"));
+        region.setAttributeList("chromosome", List.of("1"));
+        annotation.addFeature(region);
+        Entry entry = new GFF3Mapper(mockReader(), contextWith(providerFromMetadata(Map.of("seq1", metadata))))
+                .mapGFF3ToEntry(annotation);
+        SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
+        assertEquals(List.of("Homo sapiens"), source.getQualifiers("organism").stream().map(Qualifier::getValue).toList());
+        assertEquals(List.of("genomic DNA"), source.getQualifiers("mol_type").stream().map(Qualifier::getValue).toList());
+        assertEquals(List.of("1"), source.getQualifiers("chromosome").stream().map(Qualifier::getValue).toList());
+    }
+
+    @Test
+    void landmarkSingletonsFillOnlyUnambiguousMissingValues() throws Exception {
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature first = new GFF3Feature(Optional.of("r1"), Optional.empty(), "seq1", Optional.empty(),
+                ".", "region", 1, 1000, ".", "+", ".");
+        first.setAttributeList("Is_circular", List.of("true"));
+        first.setAttributeList("organism", List.of("species", "species"));
+        first.setAttributeList("mol_type", List.of("DNA", "RNA"));
+        first.setAttributeList("chromosome", List.of("1"));
+        annotation.addFeature(first);
+        GFF3Feature second = new GFF3Feature(Optional.of("r2"), Optional.empty(), "seq1", Optional.empty(),
+                ".", "region", 1, 1000, ".", "+", ".");
+        second.setAttributeList("Is_circular", List.of("true"));
+        second.setAttributeList("organism", List.of("other"));
+        second.setAttributeList("chromosome", List.of("2"));
+        annotation.addFeature(second);
+        SourceFeature source = (SourceFeature) new GFF3Mapper(mockReader(), new ValidationContext())
+                .mapGFF3ToEntry(annotation).getFeatures().get(0);
+        assertEquals(List.of("species"), source.getQualifiers("organism").stream().map(Qualifier::getValue).toList());
+        assertTrue(source.getQualifiers("mol_type").isEmpty());
+        assertEquals(List.of("1"), source.getQualifiers("chromosome").stream().map(Qualifier::getValue).toList());
+    }
+
+    @Test
+    void partialLandmarkDoesNotContributeToSource() throws Exception {
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature region = new GFF3Feature(Optional.of("r"), Optional.empty(), "seq1", Optional.empty(),
+                ".", "region", 2, 1000, ".", "+", ".");
+        region.setAttributeList("Is_circular", List.of("true"));
+        region.setAttributeList("note", List.of("not whole"));
+        annotation.addFeature(region);
+        Entry entry = new GFF3Mapper(mockReader(), new ValidationContext()).mapGFF3ToEntry(annotation);
+        assertTrue(((SourceFeature) entry.getFeatures().get(0)).getQualifiers("note").isEmpty());
     }
 
     @Test
