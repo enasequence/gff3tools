@@ -41,6 +41,7 @@ class TranslationStateIntegrationTest {
 
     private static final String MISMATCH = "TRANSLATION_ATTRIBUTE_FASTA_MISMATCH";
     private static final String COMPARISON = "TRANSLATION_COMPARISON";
+    private static final String ABSENCE = "CDS_TRANSLATION_ABSENCE";
     private static final String ACCESSION = "seq1";
     private static final String CDS_ID = "cds1";
     private static final String KEY = TranslationState.buildKey(ACCESSION, CDS_ID);
@@ -147,8 +148,8 @@ class TranslationStateIntegrationTest {
     }
 
     @Test
-    void pseudoCdsWithFasta_noNewTranslation_failsComparison() throws Exception {
-        // Today's behaviour, pending open question Q4 in the TTENA-339 design.
+    void pseudoCdsWithFasta_isReportedAsUnexpectedTranslation() throws Exception {
+        // A pseudo CDS is not translated or compared; its ##FASTA protein is an unexpected translation.
         fastaHas(RIGHT);
         GFF3Feature feature = cds();
         feature.addAttribute(GFF3Attributes.PSEUDO, "true");
@@ -156,11 +157,8 @@ class TranslationStateIntegrationTest {
         ValidationEngine engine = run(engineBuilder(SEQUENCE), feature);
 
         assertEntry(engine, RIGHT, null);
-        assertReports(engine, 0, 0, 1);
-        assertTrue(reportsOf(engine.getCollectedErrors(), COMPARISON)
-                .get(0)
-                .getMessage()
-                .contains("No new translation"));
+        assertReports(engine, 0, 0, 0);
+        assertEquals(1, reportsOf(engine.getCollectedErrors(), ABSENCE).size(), ABSENCE + " errors");
     }
 
     // ---tests for runs without sequences
