@@ -143,6 +143,12 @@ remotes {
 test {
     useJUnitPlatform()
     maxHeapSize = "1g"
+    // Opt-in ScannerBenchmark: ./gradlew test --tests "*.ScannerBenchmark" -Dbenchmark.files=a.gff3,b.gff3
+    if (System.getProperty('benchmark.files')) {
+        systemProperty 'benchmark.files', System.getProperty('benchmark.files')
+        outputs.upToDateWhen { false }
+        testLogging.showStandardStreams = true
+    }
 }
 
 
