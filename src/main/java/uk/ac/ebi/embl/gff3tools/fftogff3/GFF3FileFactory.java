@@ -25,6 +25,7 @@ import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Header;
 import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Species;
 import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3FileReader;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadata;
+import uk.ac.ebi.embl.gff3tools.metrics.MetricsCollector;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationEngine;
 import uk.ac.ebi.embl.gff3tools.validation.provider.TranslationState;
 
@@ -38,13 +39,39 @@ public class GFF3FileFactory {
     private static final String HEADER_VERSION = "3.1.26";
 
     private final ValidationEngine engine;
+    private final boolean skipEmptyAnnotations;
+    private final MetricsCollector metrics;
+    private final List<String> skippedEmptyAnnotations = new ArrayList<>();
 
     /**
      * @param engine the validation engine whose context supplies translations and parsing
      *     warnings; used by {@link #from} only
      */
     public GFF3FileFactory(ValidationEngine engine) {
+        this(engine, false, null);
+    }
+
+    /**
+     * @param engine the validation engine whose context supplies translations and parsing
+     *     warnings; used by {@link #from} only
+     * @param skipEmptyAnnotations whether {@link #from} leaves out entries that have no features
+     *     once converted and validated; see {@link #getSkippedEmptyAnnotations()}
+     * @param metrics records the features of every annotation {@link #from} writes, after its
+     *     fixes ran; null for none. Independent of any collector attached to {@code engine}, which
+     *     still sees every entry.
+     */
+    public GFF3FileFactory(ValidationEngine engine, boolean skipEmptyAnnotations, MetricsCollector metrics) {
         this.engine = engine;
+        this.skipEmptyAnnotations = skipEmptyAnnotations;
+        this.metrics = metrics;
+    }
+
+    /**
+     * The accessions {@link #from} left out because they had no features, in input order; empty
+     * unless skipping was asked for.
+     */
+    public List<String> getSkippedEmptyAnnotations() {
+        return List.copyOf(skippedEmptyAnnotations);
     }
 
     /**
@@ -60,13 +87,23 @@ public class GFF3FileFactory {
      * @param entryReader reader over the flat file; consumed to exhaustion
      * @param masterMetadata metadata whose scientific name or taxon takes precedence when deriving
      *     {@code ##species}; may be null, in which case the first entry's source feature is used
-     * @return a document containing every entry as an annotation, with its translations
+     * <p>When skipping empty annotations, an entry is left out if it has no features once converted
+     * and validated: the source feature is never converted, so an entry with nothing else is
+     * empty. A circular entry is never empty, because it gets a {@code region} landmark carrying
+     * {@code Is_circular}. A skipped entry still sets {@code ##species} if it is the first to yield
+     * one.
+     *
+     * @return a document containing every entry as an annotation (every entry with features, when
+     *     skipping empty annotations), with its translations
      * @throws ValidationException if an entry fails validation
      * @throws ReadException if the flat file cannot be read
      */
     public GFF3File from(EmblEntryReader entryReader, MasterMetadata masterMetadata)
             throws ValidationException, ReadException {
         GFF3Header header = new GFF3Header(HEADER_VERSION);
+        if (metrics != null) {
+            metrics.recordGff3Spec(HEADER_VERSION);
+        }
         GFF3Species species = null;
         List<GFF3Annotation> annotations = new ArrayList<>();
         GFF3DirectivesFactory directivesFactory = new GFF3DirectivesFactory();
@@ -78,9 +115,16 @@ public class GFF3FileFactory {
                     species = directivesFactory.createSpecies(entry, masterMetadata);
                 }
                 GFF3Annotation annotation = annotationFactory.from(entry);
-                annotations.add(annotation);
                 // The entry validated and handled, so its sequence can be released.
                 engine.releaseSequence(annotation.getAccession());
+                if (skipEmptyAnnotations && !annotation.hasFeatures()) {
+                    skippedEmptyAnnotations.add(annotation.getAccession());
+                    continue;
+                }
+                annotations.add(annotation);
+                if (metrics != null) {
+                    metrics.record(annotation);
+                }
             }
         } catch (IOException e) {
             throw new ReadException(e);
