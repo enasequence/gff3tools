@@ -94,6 +94,71 @@ class GFF3MapperTest {
     }
 
     @Test
+    void parentQualifiersAreResolvedIncrementallyIncludingJoinedSegments() throws Exception {
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature first = codingSegment("cds", 10, 20);
+        first.setAttributeList("note", List.of("first"));
+        annotation.addFeature(first);
+        GFF3Feature unjoined = codingSegment("early", 30, 40);
+        annotation.addFeature(unjoined);
+        GFF3Feature parent = new GFF3Feature(
+                Optional.of("mrna"), Optional.empty(), "seq1", Optional.empty(), ".", "mRNA", 1, 100, ".", "+", ".");
+        parent.setAttributeList("ID", List.of("mrna"));
+        parent.setAttributeList("gene", List.of("parentGene"));
+        parent.setAttributeList("transcript_id", List.of("transcript"));
+        annotation.addFeature(parent);
+        GFF3Feature joined = codingSegment("cds", 50, 60);
+        joined.setAttributeList("note", List.of("second"));
+        annotation.addFeature(joined);
+
+        GFF3FileReader reader = mockReader();
+        Entry entry = new GFF3Mapper(reader, new ValidationContext()).mapGFF3ToEntry(annotation);
+        assertEquals(
+                List.of("source", "CDS", "CDS", "mRNA"),
+                entry.getFeatures().stream().map(f -> f.getName()).toList());
+        var cds = entry.getFeatures().get(1);
+        assertEquals(2, cds.getLocations().getLocations().size());
+        assertEquals(
+                List.of("parentGene"),
+                cds.getQualifiers("gene").stream().map(q -> q.getValue()).toList());
+        assertEquals(
+                "transcript",
+                cds.getQualifiers("transcript_id").iterator().next().getValue());
+        assertEquals(
+                List.of("first"),
+                cds.getQualifiers("note").stream().map(Qualifier::getValue).toList());
+        assertTrue(entry.getFeatures().get(2).getQualifiers("gene").isEmpty());
+        assertTrue(entry.getFeatures().get(2).getQualifiers("transcript_id").isEmpty());
+    }
+
+    @Test
+    void mapperReuseClearsJoinedFeaturesAndParents() throws Exception {
+        GFF3Mapper mapper = new GFF3Mapper(mockReader(), new ValidationContext());
+        GFF3Annotation first = createAnnotation("seq1", 1, 1000);
+        GFF3Feature parent = new GFF3Feature(
+                Optional.of("mrna"), Optional.empty(), "seq1", Optional.empty(), ".", "mRNA", 1, 100, ".", "+", ".");
+        parent.setAttributeList("gene", List.of("stale"));
+        first.addFeature(parent);
+        first.addFeature(codingSegment("cds", 10, 20));
+        Entry previous = mapper.mapGFF3ToEntry(first);
+        GFF3Annotation second = createAnnotation("seq1", 1, 1000);
+        second.addFeature(codingSegment("cds", 30, 40));
+        Entry current = mapper.mapGFF3ToEntry(second);
+        assertEquals(2, current.getFeatures().size());
+        assertTrue(current.getFeatures().get(1).getQualifiers("gene").isEmpty());
+        assertEquals(
+                1, previous.getFeatures().get(2).getLocations().getLocations().size());
+    }
+
+    private GFF3Feature codingSegment(String id, long start, long end) {
+        GFF3Feature feature = new GFF3Feature(
+                Optional.of(id), Optional.of("mrna"), "seq1", Optional.empty(), ".", "CDS", start, end, ".", "+", "0");
+        feature.setAttributeList("ID", List.of(id));
+        feature.setAttributeList("Parent", List.of("mrna"));
+        return feature;
+    }
+
+    @Test
     void parsedVersionedLandmarkCopiesOnlySourceQualifiers() throws Exception {
         String input = "##gff-version 3\n##sequence-region OV277441.1 1 1000\n"
                 + "OV277441.1\t.\tregion\t1\t1000\t.\t+\t.\tID=r;Is_circular=false;Note=ignored;note=retained;strain=S;country=true;geo_loc_name=UK;collection_date=2020;environmental_sample=true;Name=bad;product=bad\n";
@@ -1484,14 +1549,14 @@ class GFF3MapperTest {
     @Test
     void wgsRootSetAccessionDerivesFromWgsSetField() {
         // 8-char wgsSet "CAXMYH01" → 6-char letter prefix "CAXMYH" + nine zeros (15 chars)
-        assertEquals("CAXMYH000000000", GFF3Mapper.wgsRootSetAccession("CAXMYH01"));
+        assertEquals("CAXMYH000000000", MasterMetadataMapper.wgsRootSetAccession("CAXMYH01"));
         // Lowercase letters are normalised
-        assertEquals("CAXMYH000000000", GFF3Mapper.wgsRootSetAccession("caxmyh01"));
+        assertEquals("CAXMYH000000000", MasterMetadataMapper.wgsRootSetAccession("caxmyh01"));
         // Legacy 4-letter prefix → 12-char root set accession (4 letters + 8 zeros)
-        assertEquals("ABCD00000000", GFF3Mapper.wgsRootSetAccession("ABCD01"));
+        assertEquals("ABCD00000000", MasterMetadataMapper.wgsRootSetAccession("ABCD01"));
         // null and too-short prefixes return null
-        assertNull(GFF3Mapper.wgsRootSetAccession(null));
-        assertNull(GFF3Mapper.wgsRootSetAccession("ABC"));
+        assertNull(MasterMetadataMapper.wgsRootSetAccession(null));
+        assertNull(MasterMetadataMapper.wgsRootSetAccession("ABC"));
     }
 
     @Test
