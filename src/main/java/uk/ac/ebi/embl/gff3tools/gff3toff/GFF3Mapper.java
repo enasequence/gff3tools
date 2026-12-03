@@ -10,7 +10,12 @@
  */
 package uk.ac.ebi.embl.gff3tools.gff3toff;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -28,8 +33,6 @@ import uk.ac.ebi.embl.api.entry.qualifier.QualifierFactory;
 import uk.ac.ebi.embl.api.entry.reference.*;
 import uk.ac.ebi.embl.api.entry.sequence.Sequence;
 import uk.ac.ebi.embl.api.entry.sequence.SequenceFactory;
-import uk.ac.ebi.embl.api.validation.GlobalDataSetFile;
-import uk.ac.ebi.embl.api.validation.GlobalDataSets;
 import uk.ac.ebi.embl.gff3tools.exception.ReadException;
 import uk.ac.ebi.embl.gff3tools.exception.ValidationException;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Annotation;
@@ -57,18 +60,25 @@ import uk.ac.ebi.ena.taxonomy.taxon.TaxonFactory;
 
 public class GFF3Mapper {
 
-    // Use the same feature/qualifier definitions as sequencetools validation, not the
-    // master-source search-field subset (which excludes valid source qualifiers).
     private static final Set<String> SOURCE_QUALIFIERS = loadSourceQualifiers();
     private static final Set<String> CHROMOSOME_TYPES = Set.of("chromosome", "plasmid", "segment", "linkage_group");
     private static final Set<String> SOURCE_FLAGS =
             Set.of("environmental_sample", "germline", "macronuclear", "proviral", "rearranged", "transgenic", "focus");
 
     private static Set<String> loadSourceQualifiers() {
-        return GlobalDataSets.getRows(GlobalDataSetFile.FEATURE_KEY_QUALIFIERS).stream()
-                .filter(row -> "source".equals(row.getString(0)))
-                .map(row -> row.getString(1))
-                .collect(Collectors.toUnmodifiableSet());
+        String resource = "/source-qualifiers.txt";
+        InputStream stream = GFF3Mapper.class.getResourceAsStream(resource);
+        if (stream == null) {
+            throw new IllegalStateException("Missing source qualifier resource: " + resource);
+        }
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            return reader.lines()
+                    .map(String::trim)
+                    .filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                    .collect(Collectors.toUnmodifiableSet());
+        } catch (IOException | java.io.UncheckedIOException e) {
+            throw new IllegalStateException("Failed to read source qualifier resource: " + resource, e);
+        }
     }
 
     private final Map<String, String> qmap = ConversionUtils.getGFF32FFQualifierMap();
