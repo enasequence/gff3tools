@@ -16,7 +16,9 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import java.io.StringReader;
 import java.io.StringWriter;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -30,6 +32,7 @@ import uk.ac.ebi.embl.api.entry.sequence.Sequence;
 import uk.ac.ebi.embl.flatfile.writer.embl.EmblEntryWriter;
 import uk.ac.ebi.embl.gff3tools.exception.ReadException;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Annotation;
+import uk.ac.ebi.embl.gff3tools.gff3.GFF3Feature;
 import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3SequenceRegion;
 import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3FileReader;
 import uk.ac.ebi.embl.gff3tools.metadata.AuthorData;
@@ -39,6 +42,7 @@ import uk.ac.ebi.embl.gff3tools.metadata.ReferenceData;
 import uk.ac.ebi.embl.gff3tools.metadata.SubmissionAccount;
 import uk.ac.ebi.embl.gff3tools.metadata.SubmitterDetails;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationContext;
+import uk.ac.ebi.embl.gff3tools.validation.ValidationEngineBuilder;
 
 class GFF3MapperTest {
 
@@ -87,6 +91,367 @@ class GFF3MapperTest {
         ValidationContext ctx = new ValidationContext();
         ctx.register(MasterMetadataProvider.class, provider);
         return ctx;
+    }
+
+    @Test
+    void parentQualifiersAreResolvedIncrementallyIncludingJoinedSegments() throws Exception {
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature first = codingSegment("cds", 10, 20);
+        first.setAttributeList("note", List.of("first"));
+        annotation.addFeature(first);
+        GFF3Feature unjoined = codingSegment("early", 30, 40);
+        annotation.addFeature(unjoined);
+        GFF3Feature parent = new GFF3Feature(
+                Optional.of("mrna"), Optional.empty(), "seq1", Optional.empty(), ".", "mRNA", 1, 100, ".", "+", ".");
+        parent.setAttributeList("ID", List.of("mrna"));
+        parent.setAttributeList("gene", List.of("parentGene"));
+        parent.setAttributeList("transcript_id", List.of("transcript"));
+        annotation.addFeature(parent);
+        GFF3Feature joined = codingSegment("cds", 50, 60);
+        joined.setAttributeList("note", List.of("second"));
+        annotation.addFeature(joined);
+
+        GFF3FileReader reader = mockReader();
+        Entry entry = new GFF3Mapper(reader, new ValidationContext()).mapGFF3ToEntry(annotation);
+        assertEquals(
+                List.of("source", "CDS", "CDS", "mRNA"),
+                entry.getFeatures().stream().map(f -> f.getName()).toList());
+        var cds = entry.getFeatures().get(1);
+        assertEquals(2, cds.getLocations().getLocations().size());
+        assertEquals(
+                List.of("parentGene"),
+                cds.getQualifiers("gene").stream().map(q -> q.getValue()).toList());
+        assertEquals(
+                "transcript",
+                cds.getQualifiers("transcript_id").iterator().next().getValue());
+        assertEquals(
+                List.of("first"),
+                cds.getQualifiers("note").stream().map(Qualifier::getValue).toList());
+        assertTrue(entry.getFeatures().get(2).getQualifiers("gene").isEmpty());
+        assertTrue(entry.getFeatures().get(2).getQualifiers("transcript_id").isEmpty());
+    }
+
+    @Test
+    void mapperReuseClearsJoinedFeaturesAndParents() throws Exception {
+        GFF3Mapper mapper = new GFF3Mapper(mockReader(), new ValidationContext());
+        GFF3Annotation first = createAnnotation("seq1", 1, 1000);
+        GFF3Feature parent = new GFF3Feature(
+                Optional.of("mrna"), Optional.empty(), "seq1", Optional.empty(), ".", "mRNA", 1, 100, ".", "+", ".");
+        parent.setAttributeList("gene", List.of("stale"));
+        first.addFeature(parent);
+        first.addFeature(codingSegment("cds", 10, 20));
+        Entry previous = mapper.mapGFF3ToEntry(first);
+        GFF3Annotation second = createAnnotation("seq1", 1, 1000);
+        second.addFeature(codingSegment("cds", 30, 40));
+        Entry current = mapper.mapGFF3ToEntry(second);
+        assertEquals(2, current.getFeatures().size());
+        assertTrue(current.getFeatures().get(1).getQualifiers("gene").isEmpty());
+        assertEquals(
+                1, previous.getFeatures().get(2).getLocations().getLocations().size());
+    }
+
+    private GFF3Feature codingSegment(String id, long start, long end) {
+        GFF3Feature feature = new GFF3Feature(
+                Optional.of(id), Optional.of("mrna"), "seq1", Optional.empty(), ".", "CDS", start, end, ".", "+", "0");
+        feature.setAttributeList("ID", List.of(id));
+        feature.setAttributeList("Parent", List.of("mrna"));
+        return feature;
+    }
+
+    @Test
+    void parsedVersionedLandmarkCopiesOnlySourceQualifiers() throws Exception {
+        String input = "##gff-version 3\n##sequence-region OV277441.1 1 1000\n"
+                + "OV277441.1\t.\tregion\t1\t1000\t.\t+\t.\tID=r;Is_circular=false;Note=ignored;note=retained;strain=S;country=true;geo_loc_name=UK;collection_date=2020;environmental_sample=true;Name=bad;product=bad\n";
+        var engine = new ValidationEngineBuilder().build();
+        try (GFF3FileReader reader = new GFF3FileReader(engine, new StringReader(input), Path.of("input.gff3"))) {
+            reader.readHeader();
+            GFF3Annotation annotation = reader.readAnnotation();
+            assertEquals("OV277441", annotation.getFeatures().get(0).getSeqId());
+            assertEquals(Optional.of(1), annotation.getFeatures().get(0).getSeqIdVersion());
+            Entry entry = new GFF3Mapper(reader, new ValidationContext()).mapGFF3ToEntry(annotation);
+            SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
+            assertEquals("retained", source.getQualifiers("note").get(0).getValue());
+            assertEquals("S", source.getQualifiers("strain").get(0).getValue());
+            assertEquals("true", source.getQualifiers("country").get(0).getValue());
+            assertEquals("UK", source.getQualifiers("geo_loc_name").get(0).getValue());
+            assertEquals("2020", source.getQualifiers("collection_date").get(0).getValue());
+            assertNull(source.getQualifiers("environmental_sample").get(0).getValue());
+            assertTrue(source.getQualifiers("Name").isEmpty());
+            assertTrue(source.getQualifiers("product").isEmpty());
+            assertEquals(1, entry.getFeatures().size());
+            StringWriter output = new StringWriter();
+            new EmblEntryWriter(entry).write(output);
+            assertTrue(output.toString().contains("/note=\"retained\""));
+            assertTrue(output.toString().contains("/country=\"true\""));
+            assertTrue(output.toString().contains("/environmental_sample"));
+        }
+    }
+
+    @Test
+    void landmarkFieldsAreSerializedAndDuplicatesAreRemoved() throws Exception {
+        String input = "##gff-version 3\n##sequence-region seq1 1 1000\n"
+                + "seq1\t.\tregion\t1\t1000\t.\t+\t.\tID=r;Is_circular=true;organism=Example organism;mol_type=genomic DNA;organelle=Chloroplast;note=one,one,two\n";
+        try (GFF3FileReader reader = new GFF3FileReader(
+                new ValidationEngineBuilder().build(), new StringReader(input), Path.of("input.gff3"))) {
+            reader.readHeader();
+            Entry entry = new GFF3Mapper(reader, new ValidationContext()).mapGFF3ToEntry(reader.readAnnotation());
+            SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
+            assertEquals(
+                    List.of("one", "two"),
+                    source.getQualifiers("note").stream()
+                            .map(Qualifier::getValue)
+                            .toList());
+            assertEquals("chloroplast", source.getQualifiers("organelle").get(0).getValue());
+            StringWriter output = new StringWriter();
+            new EmblEntryWriter(entry).write(output);
+            assertTrue(output.toString().contains("OS   Example organism"), output.toString());
+            assertTrue(
+                    output.toString()
+                            .lines()
+                            .anyMatch(line -> line.startsWith("ID   ") && line.contains("genomic DNA")),
+                    output.toString());
+        }
+    }
+
+    @Test
+    void leadingZeroVersionIsPreservedInDirectiveAndFeature() throws Exception {
+        String input = "##gff-version 3\n##sequence-region seq1.01 1 1000\n"
+                + "seq1.01\t.\tregion\t1\t1000\t.\t+\t.\tID=r;Is_circular=true;note=kept\n";
+        try (GFF3FileReader reader = new GFF3FileReader(
+                new ValidationEngineBuilder().build(), new StringReader(input), Path.of("input.gff3"))) {
+            reader.readHeader();
+            GFF3Annotation annotation = reader.readAnnotation();
+            assertEquals("seq1.01", annotation.getSequenceRegion().accessionId());
+            assertEquals("seq1.01", annotation.getFeatures().get(0).getSeqId());
+            Entry entry = new GFF3Mapper(reader, new ValidationContext()).mapGFF3ToEntry(annotation);
+            assertEquals(
+                    "kept",
+                    ((SourceFeature) entry.getFeatures().get(0))
+                            .getQualifiers("note")
+                            .get(0)
+                            .getValue());
+        }
+    }
+
+    @Test
+    void landmarkFlagsRequireTrue() throws Exception {
+        for (String value : List.of("false", "invalid", "TRUE")) {
+            String input = "##gff-version 3\n##sequence-region seq1 1 1000\n"
+                    + "seq1\t.\tregion\t1\t1000\t.\t+\t.\tID=r;Is_circular=true;environmental_sample=" + value + "\n";
+            try (GFF3FileReader reader = new GFF3FileReader(
+                    new ValidationEngineBuilder().build(), new StringReader(input), Path.of("input.gff3"))) {
+                reader.readHeader();
+                Entry entry = new GFF3Mapper(reader, new ValidationContext()).mapGFF3ToEntry(reader.readAnnotation());
+                SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
+                assertTrue(source.getQualifiers("environmental_sample").isEmpty(), value);
+                StringWriter output = new StringWriter();
+                new EmblEntryWriter(entry).write(output);
+                assertFalse(output.toString().contains("/environmental_sample"), value);
+            }
+        }
+    }
+
+    @Test
+    void landmarkChromosomeTypeDoesNotConflictWithMetadataButOrganelleCanCoexist() throws Exception {
+        MasterMetadata metadata = createMetadataWithChromosome("plasmid", "nucleus", "pX");
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature region = new GFF3Feature(
+                Optional.of("r"), Optional.empty(), "seq1", Optional.empty(), ".", "region", 1, 1000, ".", "+", ".");
+        region.setAttributeList("Is_circular", List.of("true"));
+        region.setAttributeList("chromosome", List.of("1"));
+        region.setAttributeList("organelle", List.of("mitochondrion"));
+        annotation.addFeature(region);
+        SourceFeature source = (SourceFeature)
+                new GFF3Mapper(mockReader(), contextWith(providerFromMetadata(Map.of("seq1", metadata))))
+                        .mapGFF3ToEntry(annotation)
+                        .getFeatures()
+                        .get(0);
+        assertTrue(source.getQualifiers("chromosome").isEmpty());
+        assertEquals("pX", source.getQualifiers("plasmid").get(0).getValue());
+        assertEquals("mitochondrion", source.getQualifiers("organelle").get(0).getValue());
+    }
+
+    @Test
+    void ambiguousLandmarkChromosomeTypesAreSkipped() throws Exception {
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature region = new GFF3Feature(
+                Optional.of("r"), Optional.empty(), "seq1", Optional.empty(), ".", "region", 1, 1000, ".", "+", ".");
+        region.setAttributeList("Is_circular", List.of("true"));
+        region.setAttributeList("chromosome", List.of("1"));
+        region.setAttributeList("plasmid", List.of("pX"));
+        annotation.addFeature(region);
+        SourceFeature source = (SourceFeature) new GFF3Mapper(mockReader(), new ValidationContext())
+                .mapGFF3ToEntry(annotation)
+                .getFeatures()
+                .get(0);
+        assertTrue(source.getQualifiers("chromosome").isEmpty());
+        assertTrue(source.getQualifiers("plasmid").isEmpty());
+    }
+
+    @Test
+    void oversizedVersionIsKeptVerbatimForDirectiveAndFeature() throws Exception {
+        String accession = "OV277441.99999999999999999999";
+        String input = "##gff-version 3\n##sequence-region " + accession + " 1 1000\n" + accession
+                + "\t.\tregion\t1\t1000\t.\t+\t.\tID=r;Is_circular=true;country=UK\n";
+        try (GFF3FileReader reader = new GFF3FileReader(
+                new ValidationEngineBuilder().build(), new StringReader(input), Path.of("input.gff3"))) {
+            reader.readHeader();
+            GFF3Annotation annotation = reader.readAnnotation();
+            assertEquals(accession, annotation.getFeatures().get(0).getSeqId());
+            assertTrue(annotation.getFeatures().get(0).getSeqIdVersion().isEmpty());
+            SourceFeature source = (SourceFeature) new GFF3Mapper(reader, new ValidationContext())
+                    .mapGFF3ToEntry(annotation)
+                    .getFeatures()
+                    .get(0);
+            assertEquals("UK", source.getQualifiers("country").get(0).getValue());
+        }
+    }
+
+    @Test
+    void landmarkSingletonsDoNotOverrideMetadata() throws Exception {
+        for (String type : List.of("plasmid", "segment", "linkage_group")) {
+            MasterMetadata metadata = createMetadataWithChromosome(type.replace('_', ' '), "mitochondrion", "metadata");
+            GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+            GFF3Feature region = new GFF3Feature(
+                    Optional.of("r"),
+                    Optional.empty(),
+                    "seq1",
+                    Optional.empty(),
+                    ".",
+                    "region",
+                    1,
+                    1000,
+                    ".",
+                    "+",
+                    ".");
+            region.setAttributeList("Is_circular", List.of("true"));
+            region.setAttributeList(type, List.of("conflict"));
+            region.setAttributeList("organelle", List.of("chloroplast"));
+            annotation.addFeature(region);
+            SourceFeature source = (SourceFeature)
+                    new GFF3Mapper(mockReader(), contextWith(providerFromMetadata(Map.of("seq1", metadata))))
+                            .mapGFF3ToEntry(annotation)
+                            .getFeatures()
+                            .get(0);
+            assertEquals(
+                    List.of("metadata"),
+                    source.getQualifiers(type).stream().map(Qualifier::getValue).toList());
+            assertEquals(
+                    List.of("mitochondrion"),
+                    source.getQualifiers("organelle").stream()
+                            .map(Qualifier::getValue)
+                            .toList());
+        }
+    }
+
+    @Test
+    void circularLandmarkAttributesReachSource() throws Exception {
+        MasterMetadata metadata = createFullMetadata();
+        metadata.setTaxon("123");
+        metadata.setCommonName("shared");
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature region = new GFF3Feature(
+                Optional.of("r"), Optional.empty(), "seq1", Optional.empty(), ".", "region", 1, 1000, ".", "+", ".");
+        region.setAttributeList("Is_circular", List.of("false"));
+        region.setAttributeList("ID", List.of("r"));
+        region.setAttributeList("Parent", List.of("p"));
+        region.setAttributeList("note", List.of("common name: shared", "one, decoded", "one, decoded", "two"));
+        region.setAttributeList("Dbxref", List.of("taxon:123", "taxon:456", "BioSample:ABC", "BioSample:ABC"));
+        annotation.addFeature(region);
+        Entry entry = new GFF3Mapper(mockReader(), contextWith(providerFromMetadata(Map.of("seq1", metadata))))
+                .mapGFF3ToEntry(annotation);
+        SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
+        assertEquals(
+                List.of("common name: shared", "one, decoded", "two"),
+                source.getQualifiers("note").stream().map(Qualifier::getValue).toList());
+        assertEquals(
+                List.of("taxon:123", "BioSample:ABC"),
+                source.getQualifiers("db_xref").stream()
+                        .map(Qualifier::getValue)
+                        .toList());
+        assertTrue(source.getQualifiers("circular_RNA").isEmpty());
+        assertTrue(source.getQualifiers("ID").isEmpty());
+        assertTrue(source.getQualifiers("Parent").isEmpty());
+        assertEquals(1, entry.getFeatures().size());
+    }
+
+    @Test
+    void landmarkSingletonsRespectExistingMetadata() throws Exception {
+        MasterMetadata metadata = createMetadataWithChromosome("chromosome", "nucleus", "1");
+        metadata.setScientificName("Homo sapiens");
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature region = new GFF3Feature(
+                Optional.of("r"), Optional.empty(), "seq1", Optional.empty(), ".", "region", 1, 1000, ".", "+", ".");
+        region.setAttributeList("Is_circular", List.of("true"));
+        region.setAttributeList("organism", List.of("Other organism"));
+        region.setAttributeList("mol_type", List.of("genomic DNA", "other DNA"));
+        region.setAttributeList("chromosome", List.of("1"));
+        annotation.addFeature(region);
+        Entry entry = new GFF3Mapper(mockReader(), contextWith(providerFromMetadata(Map.of("seq1", metadata))))
+                .mapGFF3ToEntry(annotation);
+        SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
+        assertEquals(
+                List.of("Homo sapiens"),
+                source.getQualifiers("organism").stream()
+                        .map(Qualifier::getValue)
+                        .toList());
+        assertEquals(
+                List.of("genomic DNA"),
+                source.getQualifiers("mol_type").stream()
+                        .map(Qualifier::getValue)
+                        .toList());
+        assertEquals(
+                List.of("1"),
+                source.getQualifiers("chromosome").stream()
+                        .map(Qualifier::getValue)
+                        .toList());
+    }
+
+    @Test
+    void landmarkSingletonsFillOnlyUnambiguousMissingValues() throws Exception {
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature first = new GFF3Feature(
+                Optional.of("r1"), Optional.empty(), "seq1", Optional.empty(), ".", "region", 1, 1000, ".", "+", ".");
+        first.setAttributeList("Is_circular", List.of("true"));
+        first.setAttributeList("organism", List.of("species", "species"));
+        first.setAttributeList("mol_type", List.of("DNA", "RNA"));
+        first.setAttributeList("chromosome", List.of("1"));
+        annotation.addFeature(first);
+        GFF3Feature second = new GFF3Feature(
+                Optional.of("r2"), Optional.empty(), "seq1", Optional.empty(), ".", "region", 1, 1000, ".", "+", ".");
+        second.setAttributeList("Is_circular", List.of("true"));
+        second.setAttributeList("organism", List.of("other"));
+        second.setAttributeList("chromosome", List.of("2"));
+        annotation.addFeature(second);
+        SourceFeature source = (SourceFeature) new GFF3Mapper(mockReader(), new ValidationContext())
+                .mapGFF3ToEntry(annotation)
+                .getFeatures()
+                .get(0);
+        assertEquals(
+                List.of("species"),
+                source.getQualifiers("organism").stream()
+                        .map(Qualifier::getValue)
+                        .toList());
+        assertTrue(source.getQualifiers("mol_type").isEmpty());
+        assertEquals(
+                List.of("1"),
+                source.getQualifiers("chromosome").stream()
+                        .map(Qualifier::getValue)
+                        .toList());
+    }
+
+    @Test
+    void partialLandmarkDoesNotContributeToSource() throws Exception {
+        GFF3Annotation annotation = createAnnotation("seq1", 1, 1000);
+        GFF3Feature region = new GFF3Feature(
+                Optional.of("r"), Optional.empty(), "seq1", Optional.empty(), ".", "region", 2, 1000, ".", "+", ".");
+        region.setAttributeList("Is_circular", List.of("true"));
+        region.setAttributeList("note", List.of("not whole"));
+        annotation.addFeature(region);
+        Entry entry = new GFF3Mapper(mockReader(), new ValidationContext()).mapGFF3ToEntry(annotation);
+        assertTrue(((SourceFeature) entry.getFeatures().get(0))
+                .getQualifiers("note")
+                .isEmpty());
     }
 
     @Test
@@ -1184,14 +1549,14 @@ class GFF3MapperTest {
     @Test
     void wgsRootSetAccessionDerivesFromWgsSetField() {
         // 8-char wgsSet "CAXMYH01" → 6-char letter prefix "CAXMYH" + nine zeros (15 chars)
-        assertEquals("CAXMYH000000000", GFF3Mapper.wgsRootSetAccession("CAXMYH01"));
+        assertEquals("CAXMYH000000000", MasterMetadataMapper.wgsRootSetAccession("CAXMYH01"));
         // Lowercase letters are normalised
-        assertEquals("CAXMYH000000000", GFF3Mapper.wgsRootSetAccession("caxmyh01"));
+        assertEquals("CAXMYH000000000", MasterMetadataMapper.wgsRootSetAccession("caxmyh01"));
         // Legacy 4-letter prefix → 12-char root set accession (4 letters + 8 zeros)
-        assertEquals("ABCD00000000", GFF3Mapper.wgsRootSetAccession("ABCD01"));
+        assertEquals("ABCD00000000", MasterMetadataMapper.wgsRootSetAccession("ABCD01"));
         // null and too-short prefixes return null
-        assertNull(GFF3Mapper.wgsRootSetAccession(null));
-        assertNull(GFF3Mapper.wgsRootSetAccession("ABC"));
+        assertNull(MasterMetadataMapper.wgsRootSetAccession(null));
+        assertNull(MasterMetadataMapper.wgsRootSetAccession("ABC"));
     }
 
     @Test
