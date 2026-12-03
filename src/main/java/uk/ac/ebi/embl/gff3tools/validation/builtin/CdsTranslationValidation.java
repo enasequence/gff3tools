@@ -106,7 +106,7 @@ public class CdsTranslationValidation {
         for (List<GFF3Feature> segments : ValidationUtils.groupFeaturesById(
                         annotation, pseudoLookup::isCdsOrPseudogenicCds)
                 .values()) {
-            if (!requiresNoTranslation(segments, pseudoLookup)) {
+            if (!pseudoLookup.isPseudo(segments)) {
                 continue;
             }
             GFF3Feature representative = ValidationUtils.representativeOfFeatureGroup(segments);
@@ -144,13 +144,8 @@ public class CdsTranslationValidation {
     private boolean isExempt(List<GFF3Feature> segments, PseudoLookup pseudoLookup) {
         boolean hasException = segments.stream()
                 .anyMatch(s -> s.getAttribute(GFF3Attributes.EXCEPTION).isPresent());
-        boolean isPseudo = requiresNoTranslation(segments, pseudoLookup);
+        boolean isPseudo = pseudoLookup.isPseudo(segments);
         return hasException || isPseudo;
-    }
-
-    /** A pseudo CDS, pseudo itself or through an ancestor, must not be translated. */
-    private boolean requiresNoTranslation(List<GFF3Feature> segments, PseudoLookup pseudoLookup) {
-        return pseudoLookup.isPseudo(segments);
     }
 
     /** The key a CDS's translation is recorded under, or {@code null} for a CDS without an ID. */

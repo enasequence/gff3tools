@@ -57,12 +57,13 @@ public final class PseudoLookup {
 
     private PseudoLookup(GFF3Annotation annotation, OntologyClient ontologyClient) {
         this.ontologyClient = ontologyClient;
-        Walker walker = new Walker(annotation, ontologyClient);
+        PseudoFinder pseudoFinder = new PseudoFinder(annotation, ontologyClient);
         for (List<GFF3Feature> segments : ValidationUtils.groupFeaturesById(annotation, this::isCdsOrPseudogenicCds)
                 .values()) {
-            walker.pseudoSource(segments)
-                    .ifPresent(source ->
-                            pseudoCds.put(key(segments), new CdsPseudo(source, walker.ancestorPseudoSource(segments))));
+            pseudoFinder
+                    .pseudoSource(segments)
+                    .ifPresent(source -> pseudoCds.put(
+                            key(segments), new CdsPseudo(source, pseudoFinder.ancestorPseudoSource(segments))));
         }
     }
 
@@ -87,8 +88,8 @@ public final class PseudoLookup {
      * A walker over the annotation as it is now, for features that are not CDSs. Nothing is shared
      * or kept between walkers.
      */
-    public static Walker walker(GFF3Annotation annotation, ValidationContext context) {
-        return new Walker(annotation, ontologyClient(context));
+    public static PseudoFinder walker(GFF3Annotation annotation, ValidationContext context) {
+        return new PseudoFinder(annotation, ontologyClient(context));
     }
 
     /** True for a feature typed {@code CDS} or {@code pseudogenic_CDS}. */
@@ -194,13 +195,13 @@ public final class PseudoLookup {
      * Walks up {@code Parent} references from any feature of one annotation. Used to build the CDS
      * answers, and on its own for features that are not CDSs.
      */
-    public static final class Walker {
+    public static final class PseudoFinder {
 
         private final OntologyClient ontologyClient;
         private final Map<String, List<GFF3Feature>> linesById = new HashMap<>();
         private final Map<GFF3Feature, Optional<PseudoSource>> ownSources = new IdentityHashMap<>();
 
-        private Walker(GFF3Annotation annotation, OntologyClient ontologyClient) {
+        private PseudoFinder(GFF3Annotation annotation, OntologyClient ontologyClient) {
             this.ontologyClient = ontologyClient;
             for (GFF3Feature feature : annotation.getFeatures()) {
                 if (feature != null) {

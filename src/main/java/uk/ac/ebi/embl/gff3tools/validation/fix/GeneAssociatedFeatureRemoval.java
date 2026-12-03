@@ -88,10 +88,10 @@ public class GeneAssociatedFeatureRemoval implements Fix {
         // preventing DANGLING_PARENT errors from the validator. A child of a pseudo
         // gene takes the gene's pseudo, which it would otherwise lose with the link.
         if (!removedGenes.isEmpty()) {
-            PseudoLookup.Walker walker = PseudoLookup.walker(gff3Annotation, context);
+            PseudoLookup.PseudoFinder pseudoFinder = PseudoLookup.walker(gff3Annotation, context);
             for (GFF3Feature feature : gff3Annotation.getFeatures()) {
                 feature.getParentId().map(removedGenes::get).ifPresent(gene -> {
-                    if (walker.isPseudo(gene)) {
+                    if (pseudoFinder.isPseudo(gene)) {
                         copyPseudo(gene, feature);
                     }
                     feature.setParentId(Optional.empty());
