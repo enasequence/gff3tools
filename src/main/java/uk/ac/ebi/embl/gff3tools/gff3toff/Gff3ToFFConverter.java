@@ -52,13 +52,10 @@ public class Gff3ToFFConverter implements Converter {
             gff3Reader.read(annotation -> {
                 writeEntry(
                         new GFF3Mapper(gff3Reader, validationEngine.getContext(), sequenceLookup), annotation, writer);
-                List<ValidationException> warnings = validationEngine.getParsingWarnings();
-                for (ValidationException e : warnings) {
-                    log.warn("WARNING: %s".formatted(e.getMessage()));
-                }
-                addToWarningCount(warnings.size());
-                warnings.clear();
+                logWarnings();
             });
+            // End-of-file rules run after the last annotation was handled.
+            logWarnings();
 
             // Check for collected errors at end of processing
             int errorCount = validationEngine.getCollectedErrors().size();
@@ -74,6 +71,15 @@ public class Gff3ToFFConverter implements Converter {
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    private void logWarnings() {
+        List<ValidationException> warnings = validationEngine.getParsingWarnings();
+        for (ValidationException e : warnings) {
+            log.warn("WARNING: %s".formatted(e.getMessage()));
+        }
+        addToWarningCount(warnings.size());
+        warnings.clear();
     }
 
     /**

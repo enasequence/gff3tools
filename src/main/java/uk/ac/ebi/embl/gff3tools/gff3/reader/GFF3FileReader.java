@@ -214,6 +214,8 @@ public class GFF3FileReader implements AutoCloseable {
                 validationEngine.releaseSequence(previousAnnotation.getAccession());
             }
 
+            // End-of-file rules, on the line where reading stopped: the ##FASTA line or the last one.
+            validationEngine.validate(new GFF3FileSummary(processedAccessions), lineCount);
             validationEngine.executeExits();
             failIfFastaUnreadableUnreported();
         } catch (IOException e) {

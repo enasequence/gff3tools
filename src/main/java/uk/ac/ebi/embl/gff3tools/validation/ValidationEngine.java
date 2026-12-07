@@ -18,6 +18,7 @@ import uk.ac.ebi.embl.gff3tools.exception.AggregatedValidationException;
 import uk.ac.ebi.embl.gff3tools.exception.ValidationException;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Annotation;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Feature;
+import uk.ac.ebi.embl.gff3tools.gff3.GFF3FileSummary;
 import uk.ac.ebi.embl.gff3tools.metrics.MetricsCollector;
 import uk.ac.ebi.embl.gff3tools.sequence.SequenceLookup;
 import uk.ac.ebi.embl.gff3tools.validation.meta.*;
@@ -107,15 +108,23 @@ public class ValidationEngine implements AutoCloseable {
             if (ruleSeverity == RuleSeverity.OFF) continue;
 
             try {
-                if (target instanceof GFF3Feature && methodAnnotation.type() == ValidationType.FEATURE) {
-                    validator.method().invoke(validator.instance(), target, line);
-                } else if (target instanceof GFF3Annotation && methodAnnotation.type() == ValidationType.ANNOTATION) {
+                if (appliesTo(target, methodAnnotation.type())) {
                     validator.method().invoke(validator.instance(), target, line);
                 }
             } catch (Exception e) {
                 handleRuleException(e, ruleSeverity, methodAnnotation.rule());
             }
         }
+    }
+
+    /** Whether a method of this type runs on this target. */
+    private static boolean appliesTo(Object target, ValidationType type) {
+        return switch (type) {
+            case FEATURE -> target instanceof GFF3Feature;
+            case ANNOTATION -> target instanceof GFF3Annotation;
+            case FILE -> target instanceof GFF3FileSummary;
+            case SYNTACTIC -> false;
+        };
     }
 
     public void executeExits() {
@@ -145,9 +154,7 @@ public class ValidationEngine implements AutoCloseable {
             if (!fixEnabled) continue;
 
             try {
-                if (target instanceof GFF3Feature && methodAnnotation.type() == ValidationType.FEATURE) {
-                    validator.method().invoke(validator.instance(), target, line);
-                } else if (target instanceof GFF3Annotation && methodAnnotation.type() == ValidationType.ANNOTATION) {
+                if (appliesTo(target, methodAnnotation.type())) {
                     validator.method().invoke(validator.instance(), target, line);
                 }
             } catch (Exception e) {

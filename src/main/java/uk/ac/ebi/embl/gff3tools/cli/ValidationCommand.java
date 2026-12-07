@@ -87,6 +87,17 @@ public class ValidationCommand extends AbstractCommand {
         this.warningCount += c;
     }
 
+    private void logWarnings(ValidationEngine validationEngine) {
+        List<ValidationException> warnings = validationEngine.getParsingWarnings();
+        if (warnings != null && !warnings.isEmpty()) {
+            for (ValidationException e : warnings) {
+                log.warn("WARNING: %s".formatted(e.getMessage()));
+            }
+            addToWarnCount(warnings.size());
+            warnings.clear();
+        }
+    }
+
     @Override
     public void run() {
         Map<String, RuleSeverity> ruleOverrides = getRuleOverrides();
@@ -180,15 +191,10 @@ public class ValidationCommand extends AbstractCommand {
                         if (outputRequested && annotation != null) {
                             annotations.add(annotation);
                         }
-                        List<ValidationException> warnings = validationEngine.getParsingWarnings();
-                        if (warnings != null && !warnings.isEmpty()) {
-                            for (ValidationException e : warnings) {
-                                log.warn("WARNING: %s".formatted(e.getMessage()));
-                            }
-                            addToWarnCount(warnings.size());
-                            warnings.clear();
-                        }
+                        logWarnings(validationEngine);
                     });
+                    // End-of-file rules run after the last annotation was handled.
+                    logWarnings(validationEngine);
 
                     // Check for collected errors at end of processing
                     int errorCount = validationEngine.getCollectedErrors().size();

@@ -86,14 +86,10 @@ public class TranslationCommand extends AbstractCommand {
                     header = gff3Reader.readHeader();
                     gff3Reader.read(annotation -> {
                         annotations.add(annotation);
-                        List<ValidationException> warnings = validationEngine.getParsingWarnings();
-                        if (warnings != null && !warnings.isEmpty()) {
-                            for (ValidationException e : warnings) {
-                                log.warn("WARNING: %s".formatted(e.getMessage()));
-                            }
-                            warnings.clear();
-                        }
+                        logWarnings(validationEngine);
                     });
+                    // End-of-file rules run after the last annotation was handled.
+                    logWarnings(validationEngine);
 
                     int errorCount = validationEngine.getCollectedErrors().size();
                     if (errorCount > 0) {
@@ -112,6 +108,16 @@ public class TranslationCommand extends AbstractCommand {
             writeOutput(annotations, header, translationState);
         } catch (Exception e) {
             throw new RuntimeException(e.getMessage(), e);
+        }
+    }
+
+    private void logWarnings(ValidationEngine validationEngine) {
+        List<ValidationException> warnings = validationEngine.getParsingWarnings();
+        if (warnings != null && !warnings.isEmpty()) {
+            for (ValidationException e : warnings) {
+                log.warn("WARNING: %s".formatted(e.getMessage()));
+            }
+            warnings.clear();
         }
     }
 
