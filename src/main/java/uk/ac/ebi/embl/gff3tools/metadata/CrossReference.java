@@ -10,8 +10,8 @@
  */
 package uk.ac.ebi.embl.gff3tools.metadata;
 
-import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -24,9 +24,35 @@ import lombok.Setter;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class CrossReference {
 
-    @JsonAlias("pid")
+    // Precedence id > pid > primaryId; blank counts as absent, whatever the JSON property order.
     private String id;
 
+    @Getter(lombok.AccessLevel.NONE)
+    private String pid;
+
+    @Getter(lombok.AccessLevel.NONE)
+    private String primaryId;
+
+    public String getId() {
+        for (String candidate : new String[] {id, pid, primaryId}) {
+            if (candidate != null && !candidate.isBlank()) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public void setPid(String pid) {
+        this.pid = pid;
+    }
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public void setPrimaryId(String primaryId) {
+        this.primaryId = primaryId;
+    }
+
+    private String secondaryId;
     private String source;
     private String url;
 }

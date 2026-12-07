@@ -166,6 +166,7 @@ final class SourceQualifierMapper {
                 qualifierName = "segment";
                 break;
             case "linkage group":
+            case "linkage_group":
                 qualifierName = "linkage_group";
                 break;
             case "monopartite":
