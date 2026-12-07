@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.*;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
@@ -28,6 +29,7 @@ import uk.ac.ebi.embl.gff3tools.exception.DuplicateValidationRuleException;
 import uk.ac.ebi.embl.gff3tools.exception.ValidationException;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Annotation;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Feature;
+import uk.ac.ebi.embl.gff3tools.gff3.GFF3FileSummary;
 import uk.ac.ebi.embl.gff3tools.sequence.SequenceLookup;
 import uk.ac.ebi.embl.gff3tools.validation.meta.*;
 
@@ -605,5 +607,54 @@ public class ValidationEngineTest {
         ValidationEngine releaseEngine = engineWithLookup(null);
 
         assertDoesNotThrow(() -> releaseEngine.releaseSequence("ACC1"));
+    }
+
+    // ------------------------------------------------------------
+    // FILE validations: once per file, on a GFF3FileSummary
+    // ------------------------------------------------------------
+
+    @Test
+    void fileValidation_runsOnlyOnAFileSummary() throws Exception {
+        TargetRecordingValidation instance = new TargetRecordingValidation();
+        when(validationRegistry.getValidations()).thenReturn(validationDescriptorsOf(instance));
+        when(validationConfig.getSeverity(anyString(), any(RuleSeverity.class))).thenReturn(RuleSeverity.ERROR);
+
+        engine.executeValidations(TestUtils.createGFF3Feature("gene", "parent", new HashMap<>()), 1);
+        engine.executeValidations(new GFF3Annotation(), 2);
+        engine.executeValidations(new GFF3FileSummary(Set.of("seq1")), 3);
+
+        assertEquals(List.of("FEATURE", "ANNOTATION", "FILE on line 3"), instance.calls);
+    }
+
+    /** Records which of its FEATURE, ANNOTATION and FILE methods the engine called. */
+    static class TargetRecordingValidation {
+        final List<String> calls = new ArrayList<>();
+
+        @ValidationMethod(rule = "ON_FEATURE", type = ValidationType.FEATURE)
+        public void onFeature(GFF3Feature feature, int line) {
+            calls.add("FEATURE");
+        }
+
+        @ValidationMethod(rule = "ON_ANNOTATION", type = ValidationType.ANNOTATION)
+        public void onAnnotation(GFF3Annotation annotation, int line) {
+            calls.add("ANNOTATION");
+        }
+
+        @ValidationMethod(rule = "ON_FILE", type = ValidationType.FILE)
+        public void onFile(GFF3FileSummary file, int line) {
+            calls.add("FILE on line " + line);
+        }
+    }
+
+    /** One NORMAL descriptor per {@code @ValidationMethod} of the instance. */
+    private static List<ValidatorDescriptor> validationDescriptorsOf(Object instance) {
+        List<ValidatorDescriptor> descriptors = new ArrayList<>();
+        for (Method method : instance.getClass().getDeclaredMethods()) {
+            if (method.isAnnotationPresent(ValidationMethod.class)) {
+                descriptors.add(
+                        new ValidatorDescriptor(instance.getClass(), instance, method, ValidationPriority.NORMAL));
+            }
+        }
+        return descriptors;
     }
 }
