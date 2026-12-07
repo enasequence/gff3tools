@@ -202,6 +202,28 @@ public class GFF3FileReaderTest {
     }
 
     @Test
+    void headerWithTrailingWhitespace_isAccepted() throws Exception {
+        try (GFF3FileReader gff3Reader = new GFF3FileReader(
+                getValidationEngineFailFast(),
+                new StringReader("##gff-version 3.1.26 \t\nseq1\t.\tgene\t1\t10\t.\t+\t.\tID=g1\n"),
+                Path.of("input.gff3"))) {
+            assertEquals(new GFF3Header("3.1.26"), gff3Reader.readHeader());
+        }
+    }
+
+    @Test
+    void headerWithColonInVersion_isRejected() throws Exception {
+        try (GFF3FileReader gff3Reader = new GFF3FileReader(
+                getValidationEngineFailFast(),
+                new StringReader("##gff-version 3.1:.26\nseq1\t.\tgene\t1\t10\t.\t+\t.\tID=g1\n"),
+                Path.of("input.gff3"))) {
+            InvalidGFF3HeaderException e =
+                    Assertions.assertThrows(InvalidGFF3HeaderException.class, gff3Reader::readHeader);
+            assertTrue(e.getMessage().contains("Invalid gff3 header"), e.getMessage());
+        }
+    }
+
+    @Test
     void testAttributesFromAndToString() throws Exception {
 
         test("ID=ID_TEST;qualifier1=test_1;qualifier2=test_2;");

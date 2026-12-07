@@ -22,6 +22,7 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import uk.ac.ebi.embl.gff3tools.exception.*;
 import uk.ac.ebi.embl.gff3tools.gff3.*;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Directives;
 import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Header;
 import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3SequenceRegion;
 import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Species;
@@ -39,8 +40,6 @@ import uk.ac.ebi.embl.gff3tools.validation.provider.TranslationState;
 @Slf4j
 public class GFF3FileReader implements AutoCloseable {
 
-    static Pattern VERSION_DIRECTIVE = Pattern.compile(
-            "^##gff-version (?<version>(?<major>[0-9]+)(\\.(?<minor>[0-9]+)(:?\\.(?<patch>[0-9]+))?)?)\\s*$");
     static Pattern SPECIES_DIRECTIVE = Pattern.compile("^##species (?<species>.*)$");
     static Pattern SPECIES_TAX_ID_PATTERN = Pattern.compile("(?:^|[?&])id=(?<taxId>[0-9]+)(?:&.*)?$");
     static Pattern SEQUENCE_REGION_DIRECTIVE = Pattern.compile(
@@ -92,7 +91,7 @@ public class GFF3FileReader implements AutoCloseable {
                 // Ignore blank lines
                 continue;
             }
-            if (line.startsWith("##FASTA")) {
+            if (line.startsWith(GFF3Directives.FASTA)) {
                 fastaReached = true;
                 break;
             }
@@ -443,7 +442,8 @@ public class GFF3FileReader implements AutoCloseable {
                 continue;
             }
 
-            Matcher m = VERSION_DIRECTIVE.matcher(line);
+            // Rule: trailing spaces/tabs after the version are ignored.
+            Matcher m = GFF3Directives.VERSION_DIRECTIVE.matcher(line.stripTrailing());
             if (m.matches()) {
                 GFF3Header header = new GFF3Header(m.group("version"));
                 // The version header is not a validation target; record the file's GFF3 spec
