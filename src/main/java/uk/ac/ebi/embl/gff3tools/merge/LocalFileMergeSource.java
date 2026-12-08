@@ -14,8 +14,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.zip.GZIPInputStream;
+import uk.ac.ebi.embl.gff3tools.exception.NonExistingFile;
+import uk.ac.ebi.embl.gff3tools.exception.ReadException;
+import uk.ac.ebi.embl.gff3tools.utils.GzipUtils;
 
-/** A {@link Gff3MergeSource} backed by a local GFF3 file. */
+/** A {@link Gff3MergeSource} backed by a local GFF3 file, plain or gzip-compressed. */
 public class LocalFileMergeSource implements Gff3MergeSource {
 
     private final String objectId;
@@ -38,8 +42,16 @@ public class LocalFileMergeSource implements Gff3MergeSource {
         return objectId;
     }
 
+    /** Rule: gzip input is detected from the file content and decompressed, as in the other commands. */
     @Override
     public InputStream openStream() throws IOException {
-        return Files.newInputStream(gff3Path);
+        boolean gzipped;
+        try {
+            gzipped = GzipUtils.isGzipped(gff3Path);
+        } catch (NonExistingFile | ReadException e) {
+            throw ReadException.wrapAsIOException(e);
+        }
+        InputStream in = Files.newInputStream(gff3Path);
+        return gzipped ? new GZIPInputStream(in) : in;
     }
 }

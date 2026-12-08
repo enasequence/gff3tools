@@ -91,7 +91,7 @@ public class Gff3Merger {
             try (InputStream in = openSource(source)) {
                 skipTo(in, source.getObjectId(), fastaOffsets[i]);
                 verifyAndSkipFastaDirective(in, source.getObjectId(), fastaOffsets[i]);
-                endLine(out, copy(in, out, buf));
+                endLine(out, copy(in, out, buf, source.getObjectId()));
             }
         }
     }
@@ -104,6 +104,31 @@ public class Gff3Merger {
             throw new MergeException(
                     source.getObjectId(), "Failed to open " + source.getObjectId() + ": " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Reads from the source into {@code buf}; a failure while reading it (a truncated .gz file, a
+     * GridFS read error) is a failure of that source, never a failure to write the output.
+     */
+    private static int read(InputStream in, byte[] buf, String objectId) throws MergeException {
+        try {
+            return in.read(buf);
+        } catch (IOException e) {
+            throw readFailure(objectId, e);
+        }
+    }
+
+    /** Reads one byte from the source; see {@link #read(InputStream, byte[], String)}. */
+    private static int read(InputStream in, String objectId) throws MergeException {
+        try {
+            return in.read();
+        } catch (IOException e) {
+            throw readFailure(objectId, e);
+        }
+    }
+
+    private static MergeException readFailure(String objectId, IOException e) {
+        return new MergeException(objectId, "Failed to read " + objectId + ": " + e.getMessage(), e);
     }
 
     /** Skips to {@code offset}; a source shorter than in pass 1 is a failure of that source. */
@@ -145,7 +170,7 @@ public class Gff3Merger {
         long candidate = -1; // source offset of the line being matched
         int lastByte = -1;
         int n;
-        while ((n = in.read(buf)) != -1) {
+        while ((n = read(in, buf, objectId)) != -1) {
             int writeFrom = 0;
             int i = 0;
             while (i < n) {
@@ -220,7 +245,7 @@ public class Gff3Merger {
         StringBuilder line = new StringBuilder();
         int b;
 
-        while ((b = in.read()) != -1) {
+        while ((b = read(in, objectId)) != -1) {
             count++;
             if (b == '\n') {
                 String text = line.toString().strip();
@@ -260,7 +285,12 @@ public class Gff3Merger {
     }
 
     private void verifyAndSkipFastaDirective(InputStream in, String objectId, long fastaOffset) throws IOException {
-        byte[] actual = in.readNBytes(FASTA_MARKER.length);
+        byte[] actual;
+        try {
+            actual = in.readNBytes(FASTA_MARKER.length);
+        } catch (IOException e) {
+            throw readFailure(objectId, e);
+        }
         if (!Arrays.equals(actual, FASTA_MARKER)) {
             throw new MergeException(
                     objectId,
@@ -268,7 +298,7 @@ public class Gff3Merger {
                             + " does not point to ##FASTA — the source changed between passes");
         }
         int b;
-        while ((b = in.read()) != -1 && b != '\n') {}
+        while ((b = read(in, objectId)) != -1 && b != '\n') {}
     }
 
     /** Writes {@code '\n'} when {@code lastByte} is a written byte other than {@code '\n'}. */
@@ -279,10 +309,10 @@ public class Gff3Merger {
     }
 
     /** Copies until end of stream; returns the last byte written, or -1 if none. */
-    private int copy(InputStream in, OutputStream out, byte[] buf) throws IOException {
+    private int copy(InputStream in, OutputStream out, byte[] buf, String objectId) throws IOException {
         int read;
         int lastByte = -1;
-        while ((read = in.read(buf)) != -1) {
+        while ((read = read(in, buf, objectId)) != -1) {
             if (read > 0) {
                 out.write(buf, 0, read);
                 lastByte = buf[read - 1] & 0xFF;
