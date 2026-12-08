@@ -103,4 +103,17 @@ class EmblMasterConversionTest {
         List<String> dr = embl.lines().filter(l -> l.startsWith("DR   ")).toList();
         assertEquals(List.of("DR   BioSample; SAMEA4599121.", "DR   ENA; ERR1234567."), dr);
     }
+
+    @Test
+    void idLineLengthFallsBackToSequenceRegionForEveryMasterDataClass() throws Exception {
+        for (String dataClass : List.of("WGS", "STD", "CON")) {
+            Path master = tempDir.resolve("master-" + dataClass + ".embl");
+            Files.writeString(
+                    master,
+                    Files.readString(EmblMasterExtractionContractTest.MASTER_EMBL)
+                            .replace("; SET;", "; " + dataClass + ";"));
+            String id = idLine(convert(master));
+            assertTrue(id.endsWith("; 100 BP."), dataClass + ": " + id);
+        }
+    }
 }

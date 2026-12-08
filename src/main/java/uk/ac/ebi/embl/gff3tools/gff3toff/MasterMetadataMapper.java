@@ -317,7 +317,7 @@ final class MasterMetadataMapper {
         // For non-WGS entries, the IDWriter only uses idLineSequenceLength for
         // SET/master/annotationOnlyCON entries, so for non-SET entries we set
         // annotationOnlyCON so the IDWriter picks up the length.
-        // EMBL masters carry no length; without ##sequence-region a SET/CON entry would be "0 BP".
+        // EMBL masters carry no length, so fall back to ##sequence-region; otherwise the entry is "0 BP".
         if (isWgsContig) {
             if (contigLength > 0) {
                 entry.setIdLineSequenceLength(contigLength);
@@ -328,7 +328,7 @@ final class MasterMetadataMapper {
             if (!"SET".equals(entry.getDataClass())) {
                 entry.setAnnotationOnlyCON(true);
             }
-        } else if (isSetLevelMaster(m)) {
+        } else {
             long regionLength = sequenceRegion.end() - sequenceRegion.start() + 1;
             if (regionLength > 0) {
                 entry.setIdLineSequenceLength(regionLength);
@@ -337,10 +337,6 @@ final class MasterMetadataMapper {
                 }
             }
         }
-    }
-
-    private static boolean isSetLevelMaster(MasterMetadata m) {
-        return "SET".equalsIgnoreCase(m.getDataClass()) || "CON".equalsIgnoreCase(m.getDataClass());
     }
 
     private void mapSampleAndSearchFields(MasterMetadata m, Entry entry, SourceFeature sourceFt, boolean isWgsContig) {
