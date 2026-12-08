@@ -14,9 +14,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -74,6 +77,58 @@ class MergeCommandTest {
         assertEquals(0, exitCode);
         String merged = Files.readString(output);
         assertTrue(merged.indexOf("ID=g2") < merged.indexOf("ID=g1"), merged);
+    }
+
+    @Test
+    void gzippedInputs_mergeToTheSameOutputAsPlainInputs() throws IOException {
+        String a = "##gff-version 3\nseq1\t.\tgene\t1\t10\t.\t+\t.\tID=g1\n##FASTA\n>seq1|g1\nMKV\n";
+        String b = "##gff-version 3\nseq2\t.\tgene\t1\t10\t.\t+\t.\tID=g2\n##FASTA\n>seq2|g2\nMTE\n";
+        Path plainOut = tempDir.resolve("plain.gff3");
+        Path mixedOut = tempDir.resolve("mixed.gff3");
+
+        int plainExit = merge(
+                "-o",
+                plainOut.toString(),
+                gff3("a.gff3", a).toString(),
+                gff3("b.gff3", b).toString());
+        int mixedExit = merge(
+                "-o",
+                mixedOut.toString(),
+                gzip("a.gff3.gz", a).toString(),
+                gff3("b2.gff3", b).toString());
+
+        assertEquals(0, plainExit);
+        assertEquals(0, mixedExit);
+        assertEquals(Files.readString(plainOut), Files.readString(mixedOut));
+    }
+
+    @Test
+    void inputDir_includesGzippedFiles_inFileNameOrder() throws IOException {
+        Path dir = Files.createDirectory(tempDir.resolve("inputs"));
+        Files.writeString(dir.resolve("ERA3.gff3"), "##gff-version 3\nseq\t.\tgene\t1\t10\t.\t+\t.\tID=ERA3;\n");
+        Files.writeString(dir.resolve("ERA1.gff3"), "##gff-version 3\nseq\t.\tgene\t1\t10\t.\t+\t.\tID=ERA1;\n");
+        Files.copy(
+                gzip("ERA2.gff3.gz", "##gff-version 3\nseq\t.\tgene\t1\t10\t.\t+\t.\tID=ERA2;\n"),
+                dir.resolve("ERA2.gff3.gz"));
+        Files.writeString(dir.resolve("notes.txt.gz"), "not a gff3 file");
+
+        int exitCode = merge("-o", output.toString(), "-d", dir.toString());
+
+        assertEquals(0, exitCode);
+        assertEquals(java.util.List.of("ERA1", "ERA2", "ERA3"), featureIdsInOrder(Files.readString(output)));
+    }
+
+    @Test
+    void truncatedGzipInput_exitsWithReadError() throws IOException {
+        byte[] whole = Files.readAllBytes(
+                gzip("whole.gff3.gz", "##gff-version 3\n" + "seq1\t.\tgene\t1\t10\t.\t+\t.\tID=g1\n".repeat(2000)));
+        Path truncated = tempDir.resolve("truncated.gff3.gz");
+        Files.write(truncated, java.util.Arrays.copyOf(whole, whole.length / 2));
+
+        int exitCode = merge("-o", output.toString(), first.toString(), truncated.toString());
+
+        assertEquals(CLIExitCode.READ_ERROR.asInt(), exitCode);
+        assertFalse(Files.exists(output));
     }
 
     @Test
@@ -185,11 +240,129 @@ class MergeCommandTest {
         assertEquals("previous output\n", Files.readString(output));
     }
 
+    // --- input format: only .gff3 and .gff3.gz files, checked before anything is read ---
+
+    @Test
+    void zipInput_exitsWithUsageError_beforeItIsRead() throws IOException {
+        // valid GFF3 content: the .zip name alone is rejected, so nothing is opened or written
+        Path zip = gff3("ERZ1.zip", "##gff-version 3\nseq1\t.\tgene\t1\t10\t.\t+\t.\tID=g1\n");
+
+        int exitCode = merge("-o", output.toString(), zip.toString(), first.toString());
+
+        assertEquals(CLIExitCode.USAGE.asInt(), exitCode);
+        assertFalse(Files.exists(output));
+    }
+
+    @Test
+    void singleZipInput_exitsWithTheFormatError_notTheSingleInputError() throws IOException {
+        Path zip = gff3("ERZ1.zip", "PK\u0003\u0004 not a gff3 file");
+
+        assertEquals(CLIExitCode.USAGE.asInt(), merge("-o", output.toString(), zip.toString()));
+        assertFalse(Files.exists(output));
+    }
+
+    @Test
+    void inputWithoutAGff3Extension_exitsWithUsageError() throws IOException {
+        Path txt = gff3("annotations.txt", "##gff-version 3\nseq1\t.\tgene\t1\t10\t.\t+\t.\tID=g1\n");
+        Path noExtension = gff3("annotations", "##gff-version 3\nseq1\t.\tgene\t1\t10\t.\t+\t.\tID=g1\n");
+
+        assertEquals(CLIExitCode.USAGE.asInt(), merge("-o", output.toString(), txt.toString(), first.toString()));
+        assertEquals(
+                CLIExitCode.USAGE.asInt(), merge("-o", output.toString(), noExtension.toString(), first.toString()));
+        assertFalse(Files.exists(output));
+    }
+
+    // --- output format: only a .gff3 or .txt file, or - (stdout), checked before any input is read ---
+
+    @Test
+    void outputNotGff3OrTxt_exitsWithUsageError() {
+        for (String name : new String[] {"merged.zip", "merged.gff3.gz", "merged.txt.gz", "merged.tsv", "merged"}) {
+            Path badOutput = tempDir.resolve(name);
+
+            assertEquals(
+                    CLIExitCode.USAGE.asInt(),
+                    merge("-o", badOutput.toString(), first.toString(), second.toString()),
+                    name);
+            assertFalse(Files.exists(badOutput), name);
+        }
+    }
+
+    @Test
+    void txtOutput_isWrittenAsGff3() throws IOException {
+        Path txtOutput = tempDir.resolve("merged.txt");
+
+        assertEquals(0, merge("-o", txtOutput.toString(), first.toString(), second.toString()));
+        String merged = Files.readString(txtOutput);
+        assertTrue(merged.contains("ID=g1"), merged);
+        assertTrue(merged.contains("ID=g2"), merged);
+    }
+
+    @Test
+    void badOutput_isReportedBeforeAMissingInput() {
+        Path missing = tempDir.resolve("missing.gff3");
+
+        int exitCode = merge("-o", tempDir.resolve("merged.zip").toString(), missing.toString(), first.toString());
+
+        assertEquals(CLIExitCode.USAGE.asInt(), exitCode);
+    }
+
+    @Test
+    void dashOutput_writesToStdout() {
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        int exitCode;
+        try {
+            exitCode = merge("-o", "-", first.toString(), second.toString());
+        } finally {
+            System.setOut(originalOut);
+        }
+
+        assertEquals(0, exitCode);
+        String merged = captured.toString(StandardCharsets.UTF_8);
+        assertTrue(merged.contains("ID=g1"), merged);
+        assertTrue(merged.contains("ID=g2"), merged);
+    }
+
+    // --- number of GFF3 files: merging needs at least two ---
+
     @Test
     void singleInput_exitsWithUsageError() {
         int exitCode = merge("-o", output.toString(), first.toString());
 
         assertEquals(CLIExitCode.USAGE.asInt(), exitCode);
+        assertFalse(Files.exists(output));
+    }
+
+    @Test
+    void singleGzippedInput_exitsWithUsageError() throws IOException {
+        int exitCode =
+                merge("-o", output.toString(), gzip("only.gff3.gz", doc("G1")).toString());
+
+        assertEquals(CLIExitCode.USAGE.asInt(), exitCode);
+        assertFalse(Files.exists(output));
+    }
+
+    @Test
+    void inputDirWithOneFile_exitsWithUsageError() throws IOException {
+        Path dir = Files.createDirectory(tempDir.resolve("one"));
+        Files.copy(first, dir.resolve("only.gff3"));
+
+        int exitCode = merge("-o", output.toString(), "-d", dir.toString());
+
+        assertEquals(CLIExitCode.USAGE.asInt(), exitCode);
+        assertFalse(Files.exists(output));
+    }
+
+    @Test
+    void inputDirWithNoGff3Files_exitsWithUsageError() throws IOException {
+        Path dir = Files.createDirectory(tempDir.resolve("empty"));
+        Files.writeString(dir.resolve("notes.txt"), "not a gff3 file");
+
+        int exitCode = merge("-o", output.toString(), "-d", dir.toString());
+
+        assertEquals(CLIExitCode.USAGE.asInt(), exitCode);
+        assertFalse(Files.exists(output));
     }
 
     @Test
@@ -217,6 +390,19 @@ class MergeCommandTest {
     private Path gff3(String name, String content) throws IOException {
         Path path = tempDir.resolve(name);
         Files.writeString(path, content);
+        return path;
+    }
+
+    /** A GFF3 file with one feature {@code ID=<id>} and one FASTA record {@code ><id>}. */
+    private static String doc(String id) {
+        return "##gff-version 3\nseq\t.\tgene\t1\t10\t.\t+\t.\tID=" + id + ";\n##FASTA\n>" + id + "\nMKV\n";
+    }
+
+    private Path gzip(String name, String content) throws IOException {
+        Path path = tempDir.resolve(name);
+        try (java.io.OutputStream out = new java.util.zip.GZIPOutputStream(Files.newOutputStream(path))) {
+            out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
         return path;
     }
 

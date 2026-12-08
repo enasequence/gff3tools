@@ -332,10 +332,12 @@ class Gff3MergerTest {
         String full = "##gff-version 3\nseq1\t.\tgene\t1\t9\t.\t+\t.\tID=g1\n##FASTA\n>s\nMK\n";
         int[] opens = {0};
         Gff3MergeSource shrinking = new Gff3MergeSource() {
+            @Override
             public String getObjectId() {
                 return "obj1";
             }
 
+            @Override
             public InputStream openStream() {
                 String content = opens[0]++ == 0 ? full : "##gff-version 3\n";
                 return new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8));
@@ -348,10 +350,12 @@ class Gff3MergerTest {
 
     private static Gff3MergeSource chunked(String objectId, String content, int maxRead) {
         return new Gff3MergeSource() {
+            @Override
             public String getObjectId() {
                 return objectId;
             }
 
+            @Override
             public InputStream openStream() {
                 return new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)) {
                     @Override
@@ -365,15 +369,45 @@ class Gff3MergerTest {
 
     private static Gff3MergeSource counting(String objectId, String content, java.util.Map<String, Integer> opens) {
         return new Gff3MergeSource() {
+            @Override
             public String getObjectId() {
                 return objectId;
             }
 
+            @Override
             public InputStream openStream() {
                 opens.merge(objectId, 1, Integer::sum);
                 return new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8));
             }
         };
+    }
+
+    @Test
+    void readFailurePartWayThroughASource_isASourceFailure() {
+        // e.g. a truncated .gz file, or a GridFS read that fails after the first chunk
+        byte[] head = "##gff-version 3\nseq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n".getBytes(StandardCharsets.UTF_8);
+        Gff3MergeSource breaking = new Gff3MergeSource() {
+            @Override
+            public String getObjectId() {
+                return "obj2";
+            }
+
+            @Override
+            public InputStream openStream() {
+                return new java.io.SequenceInputStream(new ByteArrayInputStream(head), new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        throw new java.io.EOFException("Unexpected end of ZLIB input stream");
+                    }
+                });
+            }
+        };
+        String good = "##gff-version 3\nseq1\t.\tgene\t1\t100\t.\t+\t.\tID=g0\n";
+
+        MergeException e = assertThrows(MergeException.class, () -> merge(List.of(source("obj1", good), breaking)));
+
+        assertEquals("obj2", e.getObjectId());
+        assertTrue(e.getMessage().contains("Unexpected end of ZLIB input stream"), e.getMessage());
     }
 
     @Test
@@ -407,7 +441,6 @@ class Gff3MergerTest {
                 startLatch.await();
                 String anno = "##gff-version 3.1.26\nseq" + idx + "\t.\tgene\t1\t100\t.\t+\t.\tID=g" + idx + "\n";
                 String content = anno + "##FASTA\n>seq" + idx + "|g" + idx + "\nMACKW\n";
-                long offset = anno.getBytes(StandardCharsets.UTF_8).length;
                 return merge(List.of(source("obj" + idx, content)));
             }));
         }

@@ -40,22 +40,23 @@ import uk.ac.ebi.embl.gff3tools.merge.MergeException;
 @CommandLine.Command(
         name = "merge",
         mixinStandardHelpOptions = true,
-        description = "Merges two or more GFF3 files into a single document. "
+        description = "Merges GFF3 files into a single document. "
                 + "Annotation sections are concatenated in order; "
-                + "FASTA sections are combined under a single ##FASTA directive.")
+                + "FASTA sections are combined under a single ##FASTA directive. "
+                + "Inputs can be plain or gzip-compressed; at least two are needed. The output is not compressed.")
 @Slf4j
 public class MergeCommand implements Runnable {
 
     @CommandLine.Option(
             names = {"--output", "-o"},
-            description = "Output GFF3 file path, or '-' for stdout.",
+            description = "Output .gff3 or .txt file path, or '-' for stdout.",
             required = true)
     public Path outputPath;
 
     @CommandLine.Option(
             names = {"--input-dir", "-d"},
             description = "Directory containing GFF3 files to merge. "
-                    + "All *.gff3 files are merged in file name order; "
+                    + "All *.gff3 and *.gff3.gz files are merged in file name order; "
                     + "the output file is excluded if it lives in the same directory. "
                     + "Mutually exclusive with explicit file paths.")
     public Path inputDir;
@@ -63,7 +64,7 @@ public class MergeCommand implements Runnable {
     @CommandLine.Parameters(
             paramLabel = "<input-file>",
             arity = "0..*",
-            description = "Two or more GFF3 input files to merge, in order. " + "Mutually exclusive with --input-dir.")
+            description = ".gff3 or .gff3.gz input files to merge, in order. " + "Mutually exclusive with --input-dir.")
     public List<Path> inputPaths;
 
     @Override
@@ -77,15 +78,19 @@ public class MergeCommand implements Runnable {
     }
 
     private void merge() throws ExitException {
+        requireOutputFormat(outputPath);
         List<Path> paths = resolvePaths();
+        for (Path input : paths) {
+            requireInputFile(input);
+            requireGff3Format(input);
+        }
+        requireAtLeastTwo(paths);
 
         List<LocalFileMergeSource> sources = new ArrayList<>();
         for (Path input : paths) {
-            requireInputFile(input);
             sources.add(new LocalFileMergeSource(input));
         }
 
-        Gff3Merger merger = new Gff3Merger();
         String target = AbstractCommand.isStdioSentinel(outputPath) ? "stdout" : outputPath.toString();
 
         // Rule: a problem with an input is READ_ERROR, a problem writing the output is WRITE_ERROR,
@@ -93,10 +98,10 @@ public class MergeCommand implements Runnable {
         try {
             if (AbstractCommand.isStdioSentinel(outputPath)) {
                 suppressInfoLogs();
-                merger.merge(sources, System.out);
+                new Gff3Merger().merge(sources, System.out);
                 System.out.flush();
             } else {
-                mergeToFile(merger, sources, outputPath);
+                mergeToFile(sources, outputPath);
             }
         } catch (MergeException e) {
             throw new ReadException(e.getMessage(), e);
@@ -108,6 +113,16 @@ public class MergeCommand implements Runnable {
         }
 
         log.info("Merged {} files into {}", paths.size(), target);
+    }
+
+    /** Rule: merging needs at least two GFF3 files; with one there is nothing to merge. */
+    private void requireAtLeastTwo(List<Path> paths) throws CLIException {
+        if (paths.isEmpty()) {
+            throw new CLIException("No .gff3 or .gff3.gz files found in " + inputDir);
+        }
+        if (paths.size() == 1) {
+            throw new CLIException("Only 1 GFF3 file found (" + paths.get(0) + "); merge needs at least 2");
+        }
     }
 
     /** An input that does not exist is NON_EXISTENT_FILE; one that is not a file is a usage error. */
@@ -128,14 +143,10 @@ public class MergeCommand implements Runnable {
             throw new CLIException("--input-dir and explicit file paths are mutually exclusive");
         }
         if (!hasDir && !hasPaths) {
-            throw new CLIException("Provide either --input-dir or at least two explicit input files");
+            throw new CLIException("Provide either --input-dir or the input files to merge");
         }
         if (hasDir) {
             return collectFromDir(inputDir, outputPath);
-        }
-        if (inputPaths.size() < 2) {
-            throw new CLIException(
-                    "At least two input files are required, but only " + inputPaths.size() + " were provided");
         }
         return inputPaths;
     }
@@ -146,21 +157,42 @@ public class MergeCommand implements Runnable {
         }
         Path resolvedOutput = outputPath != null ? outputPath.toAbsolutePath().normalize() : null;
         List<Path> paths;
-        // Rule: explicit files are merged in the order given; --input-dir files, which have no
-        // order of their own, are sorted once here by file name.
+        // Rule: --input-dir merges *.gff3 and *.gff3.gz files, sorted by file name.
         try (var stream = Files.list(dir)) {
-            paths = stream.filter(p -> p.getFileName().toString().endsWith(".gff3"))
+            paths = stream.filter(MergeCommand::isGff3File)
                     .filter(p -> !p.toAbsolutePath().normalize().equals(resolvedOutput))
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .toList();
         } catch (IOException e) {
             throw new ReadException("Failed to list --input-dir " + dir + ": " + e.getMessage(), e);
         }
-        if (paths.size() < 2) {
-            throw new CLIException(
-                    "--input-dir " + dir + " contains fewer than 2 .gff3 files (found " + paths.size() + ")");
-        }
         return paths;
+    }
+
+    /** A .gff3 or .gff3.gz file, by the same extension rule the conversion command uses. */
+    private static boolean isGff3File(Path path) {
+        return AbstractCommand.getFileExtension(path).filter("gff3"::equals).isPresent();
+    }
+
+    /** Rule: merge reads .gff3 and .gff3.gz files only; any other file is rejected before it is read. */
+    private static void requireGff3Format(Path input) throws CLIException {
+        if (!isGff3File(input)) {
+            throw new CLIException("Unrecognized file format: " + input + "; merge reads .gff3 and .gff3.gz files");
+        }
+    }
+
+    /**
+     * Rule: merge writes a .gff3 or .txt file, or - (stdout); any other output name is rejected before
+     * any input is read. A .gz name is rejected too, because the output is never compressed.
+     */
+    private static void requireOutputFormat(Path output) throws CLIException {
+        if (AbstractCommand.isStdioSentinel(output)) {
+            return;
+        }
+        String name = output.getFileName().toString();
+        if (!name.endsWith(".gff3") && !name.endsWith(".txt")) {
+            throw new CLIException("Unrecognized output format: " + output + "; merge writes .gff3 or .txt files");
+        }
     }
 
     /**
@@ -175,13 +207,12 @@ public class MergeCommand implements Runnable {
         return output.getParent().resolve("." + output.getFileName() + "." + UUID.randomUUID() + ".tmp");
     }
 
-    private void mergeToFile(Gff3Merger merger, List<LocalFileMergeSource> sources, Path outputPath)
-            throws IOException {
+    private void mergeToFile(List<LocalFileMergeSource> sources, Path outputPath) throws IOException {
         Path tempFile = createTempFile(outputPath);
         try {
             try (OutputStream out =
                     Files.newOutputStream(tempFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-                merger.merge(sources, out);
+                new Gff3Merger().merge(sources, out);
             }
             try {
                 Files.move(tempFile, outputPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
