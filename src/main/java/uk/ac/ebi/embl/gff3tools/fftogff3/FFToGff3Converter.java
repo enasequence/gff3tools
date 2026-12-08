@@ -14,7 +14,6 @@ import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -91,11 +90,11 @@ public class FFToGff3Converter implements Converter {
         if (masterOutputPath == null) {
             return;
         }
-        MasterMetadata found = Optional.ofNullable(master)
-                .orElseThrow(() -> new ReadException(
-                        new IOException("No entry found in the input; cannot write the master entry")));
+        if (master == null) {
+            throw new ReadException("No entry found in the input; cannot write the master entry");
+        }
         try {
-            MasterEntryJsonWriter.write(found, masterOutputPath);
+            MasterEntryJsonWriter.write(master, masterOutputPath);
         } catch (IOException e) {
             throw new WriteException(e);
         }
