@@ -18,9 +18,11 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import uk.ac.ebi.embl.api.entry.Entry;
 import uk.ac.ebi.embl.flatfile.reader.ReaderOptions;
 import uk.ac.ebi.embl.flatfile.reader.embl.EmblEntryReader;
+import uk.ac.ebi.embl.gff3tools.exception.ReadException;
 import uk.ac.ebi.embl.gff3tools.fftogff3.*;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3File;
 import uk.ac.ebi.embl.gff3tools.metadata.EmblEntryMetadataSource;
@@ -84,6 +86,64 @@ class FFToGFF3ConverterTest {
 
         testConvert(scaffoldPath, expectedScaffoldPath, masterPath);
         testConvert(contigPath, expectedContigPath, masterPath);
+    }
+
+    @Test
+    void masterOutputIsWrittenFromTheFirstEntry(@TempDir Path tempDir) throws Exception {
+        Path masterOut = tempDir.resolve("master.json");
+        Path input = TestUtils.getResourceFile("master_output/A00001.1.embl").toPath();
+
+        convertWithMasterOutput(input, masterOut);
+
+        assertTrue(Files.exists(masterOut));
+        assertTrue(Files.readString(masterOut).contains("\"accession\" : \"A00001\""));
+    }
+
+    @Test
+    void masterOutputDescribesOnlyTheFirstOfSeveralEntries(@TempDir Path tempDir) throws Exception {
+        Path input = tempDir.resolve("two.embl");
+        Files.writeString(
+                input,
+                Files.readString(TestUtils.getResourceFile("master_output/A00001.1.embl")
+                                .toPath())
+                        + Files.readString(TestUtils.getResourceFile("master_output/HE820743.1.embl")
+                                .toPath()));
+        Path masterOut = tempDir.resolve("master.json");
+
+        convertWithMasterOutput(input, masterOut);
+
+        String json = Files.readString(masterOut);
+        assertTrue(json.contains("A00001"), json);
+        assertFalse(json.contains("HE820743"), json);
+    }
+
+    @Test
+    void masterOutputFailsWhenInputHasNoEntry(@TempDir Path tempDir) throws Exception {
+        Path input = tempDir.resolve("empty.embl");
+        Files.writeString(input, "");
+        Path masterOut = tempDir.resolve("master.json");
+
+        assertThrows(ReadException.class, () -> convertWithMasterOutput(input, masterOut));
+        assertFalse(Files.exists(masterOut));
+    }
+
+    @Test
+    void noMasterOutputIsWrittenWhenNotRequested(@TempDir Path tempDir) throws Exception {
+        Path input = TestUtils.getResourceFile("master_output/A00001.1.embl").toPath();
+        try (BufferedReader reader = Files.newBufferedReader(input);
+                BufferedWriter writer = new BufferedWriter(new StringWriter())) {
+            new FFToGff3Converter(new ValidationEngineBuilder().build()).convert(reader, writer);
+        }
+        try (var files = Files.list(tempDir)) {
+            assertEquals(0, files.count());
+        }
+    }
+
+    private void convertWithMasterOutput(Path input, Path masterOut) throws Exception {
+        try (BufferedReader reader = Files.newBufferedReader(input);
+                BufferedWriter writer = new BufferedWriter(new StringWriter())) {
+            new FFToGff3Converter(new ValidationEngineBuilder().build(), masterOut).convert(reader, writer);
+        }
     }
 
     private void testConvert(Path inputFile, Path expectedFile, Path masterFile) {

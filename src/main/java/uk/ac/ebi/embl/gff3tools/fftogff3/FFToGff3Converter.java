@@ -14,8 +14,9 @@ import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,34 +59,45 @@ public class FFToGff3Converter implements Converter {
                 new EmblEntryReader(reader, EmblEntryReader.Format.EMBL_FORMAT, "embl_reader", getReaderOptions());
 
         GFF3FileFactory fftogff3 = new GFF3FileFactory(validationEngine);
-        List<MasterMetadata> generatedMasters = new ArrayList<>();
-        Consumer<Entry> entryObserver = masterOutputPath == null
-                ? entry -> {}
-                : entry -> {
-                    // Built before conversion, which may modify the entry. Only the first entry
-                    // is kept: a master describes one record.
-                    if (generatedMasters.isEmpty()) {
-                        generatedMasters.add(MasterEntryJsonWriter.fromEntry(entry));
-                    } else if (generatedMasters.size() == 1) {
-                        generatedMasters.add(null);
-                        LOGGER.warn("Input has more than one entry; the master entry JSON describes only the first");
-                    }
-                };
-        GFF3File file = fftogff3.from(entryReader, resolveMasterMetadata(), entryObserver);
+        AtomicReference<MasterMetadata> firstEntryMaster = new AtomicReference<>();
+        GFF3File file = fftogff3.from(entryReader, resolveMasterMetadata(), firstEntryObserver(firstEntryMaster));
         file.writeGFF3String(writer);
 
         // Check for collected errors at end of processing
         validationEngine.throwIfErrorsCollected();
 
-        if (masterOutputPath != null) {
-            if (generatedMasters.isEmpty()) {
-                throw new ReadException(new IOException("No entry found in the input; cannot write the master entry"));
+        writeMasterEntry(firstEntryMaster.get());
+    }
+
+    /**
+     * Observer that builds the master record from the first entry only (a master describes one
+     * record). It runs before conversion, which may modify the entry.
+     */
+    private Consumer<Entry> firstEntryObserver(AtomicReference<MasterMetadata> firstEntryMaster) {
+        if (masterOutputPath == null) {
+            return entry -> {};
+        }
+        AtomicBoolean warned = new AtomicBoolean();
+        return entry -> {
+            if (firstEntryMaster.get() == null) {
+                firstEntryMaster.set(MasterEntryJsonWriter.fromEntry(entry));
+            } else if (warned.compareAndSet(false, true)) {
+                LOGGER.warn("Input has more than one entry; the master entry JSON describes only the first");
             }
-            try {
-                MasterEntryJsonWriter.write(generatedMasters.get(0), masterOutputPath);
-            } catch (IOException e) {
-                throw new WriteException(e);
-            }
+        };
+    }
+
+    private void writeMasterEntry(MasterMetadata master) throws ReadException, WriteException {
+        if (masterOutputPath == null) {
+            return;
+        }
+        MasterMetadata found = Optional.ofNullable(master)
+                .orElseThrow(() -> new ReadException(
+                        new IOException("No entry found in the input; cannot write the master entry")));
+        try {
+            MasterEntryJsonWriter.write(found, masterOutputPath);
+        } catch (IOException e) {
+            throw new WriteException(e);
         }
     }
 
