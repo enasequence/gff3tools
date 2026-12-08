@@ -110,23 +110,32 @@ class FFToGFF3ConverterTest {
 
     @Test
     void masterOutputDescribesOnlyTheFirstOfSeveralEntries(@TempDir Path tempDir) throws Exception {
-        Path input = tempDir.resolve("two.embl");
+        Path input = tempDir.resolve("three.embl");
         Files.writeString(
                 input,
                 Files.readString(TestUtils.getResourceFile("master_output/A00001.1.embl")
                                 .toPath())
                         + "\n"
                         + Files.readString(TestUtils.getResourceFile("master_output/HE820743.1.embl")
+                                .toPath())
+                        + "\n"
+                        + Files.readString(TestUtils.getResourceFile("master_output/AB000001.1.embl")
                                 .toPath()));
         Path masterOut = tempDir.resolve("master.json");
         ListAppender<ILoggingEvent> logs = captureConverterLogs();
 
-        String gff3 = convertWithMasterOutput(input, masterOut);
+        String gff3;
+        try {
+            gff3 = convertWithMasterOutput(input, masterOut);
+        } finally {
+            converterLogger().detachAppender(logs);
+        }
 
         // both entries were converted...
         assertTrue(gff3.contains("A00001"), gff3);
         assertTrue(gff3.contains("HE820743"), gff3);
-        // ...but the master describes only the first, and the user is told so once
+        assertTrue(gff3.contains("AB000001"), gff3);
+        // ...but the master describes only the first, and with two extra entries the user is told only once
         JsonNode master = new ObjectMapper().readTree(masterOut.toFile());
         assertEquals("A00001", master.get("accession").asText());
         assertEquals(
@@ -179,12 +188,14 @@ class FFToGFF3ConverterTest {
         assertFalse(Files.exists(masterOut));
     }
 
+    private static ch.qos.logback.classic.Logger converterLogger() {
+        return (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(FFToGff3Converter.class);
+    }
+
     private ListAppender<ILoggingEvent> captureConverterLogs() {
-        ch.qos.logback.classic.Logger logger =
-                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(FFToGff3Converter.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
-        logger.addAppender(appender);
+        converterLogger().addAppender(appender);
         return appender;
     }
 
