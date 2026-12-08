@@ -325,9 +325,8 @@ public class GFF3FileReader implements AutoCloseable {
 
     private GFF3SequenceRegion readSequenceRegion(Matcher m) {
 
-        String accessionId = m.group("accessionId");
-        Optional<Integer> accessionVersion =
-                Optional.ofNullable(m.group("accessionVersion")).map(Integer::parseInt);
+        Optional<Integer> accessionVersion = parseVersion(m.group("accessionVersion"));
+        String accessionId = accessionVersion.isPresent() ? m.group("accessionId") : m.group("accession");
         long start = Long.parseLong(m.group("start"));
         long end = Long.parseLong(m.group("end"));
 
@@ -366,12 +365,10 @@ public class GFF3FileReader implements AutoCloseable {
                 && isValidNumber(start_str)
                 && isValidNumber(end_str)) {
 
-            String[] accessionParts = accession.split(".");
-
-            String accessionId = accessionParts.length > 0 ? accessionParts[0] : parts[0];
-            Optional<Integer> accessionVersion = Optional.ofNullable(
-                            accessionParts.length > 1 ? accessionParts[0] : null)
-                    .map(Integer::parseInt);
+            String[] accessionParts = accession.split("\\.", 2);
+            Optional<Integer> accessionVersion =
+                    accessionParts.length > 1 ? parseVersion(accessionParts[1]) : Optional.empty();
+            String accessionId = accessionVersion.isPresent() ? accessionParts[0] : accession;
 
             long start = Long.parseLong(start_str);
             long end = Long.parseLong(end_str);
@@ -386,6 +383,18 @@ public class GFF3FileReader implements AutoCloseable {
             return feature;
         } else {
             return null;
+        }
+    }
+
+    // Keep non-numeric and out-of-range suffixes verbatim, as in TTENA-310.
+    private static Optional<Integer> parseVersion(String value) {
+        if (value == null || !value.matches("0|[1-9][0-9]*")) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Integer.parseInt(value));
+        } catch (NumberFormatException ex) {
+            return Optional.empty();
         }
     }
 
