@@ -11,7 +11,7 @@ sequence is linear.
 
 # Motivation & Rationale
 
-GFF3-only submissions may have no FASTA header for some or all sequences (TTENA-304). With
+GFF3-only submissions may have no FASTA header for some or all sequences. With
 `FASTA_HEADER_MAPPING` off, nothing else should fail just because the header is missing. Two rules
 were changed for this:
 
