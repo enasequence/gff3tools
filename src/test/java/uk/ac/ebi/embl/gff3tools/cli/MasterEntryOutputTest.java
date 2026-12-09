@@ -64,6 +64,14 @@ class MasterEntryOutputTest {
     }
 
     @Test
+    void setContigCountIsNotASequenceLength() throws Exception {
+        JsonNode master = generate("CBIHLC010000000");
+        assertEquals(2, master.get("version").asInt());
+        assertEquals(1, master.get("sequenceVersion").asInt());
+        assertFalse(master.has("sequenceLength"));
+    }
+
+    @Test
     void entryVersionAndSequenceVersionAreKeptApart() throws Exception {
         // ID line "SV 1", DT line "Version 4"
         JsonNode master = generate("A00001.1");

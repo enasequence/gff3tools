@@ -11,8 +11,12 @@
 package uk.ac.ebi.embl.gff3tools.metadata;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.JsonSerializer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.SerializerProvider;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -42,7 +46,28 @@ public final class MasterEntryJsonWriter {
 
     private static final ObjectWriter WRITER = new ObjectMapper()
             .setSerializationInclusion(JsonInclude.Include.NON_EMPTY)
+            .registerModule(
+                    new SimpleModule().addSerializer(CrossReference.class, new OutputCrossReferenceSerializer()))
             .writerWithDefaultPrettyPrinter();
+
+    private static class OutputCrossReferenceSerializer extends JsonSerializer<CrossReference> {
+        @Override
+        public void serialize(CrossReference value, JsonGenerator json, SerializerProvider provider)
+                throws IOException {
+            json.writeStartObject();
+            writeNonEmpty(json, "primaryId", value.getId());
+            writeNonEmpty(json, "source", value.getSource());
+            writeNonEmpty(json, "secondaryId", value.getSecondaryId());
+            writeNonEmpty(json, "url", value.getUrl());
+            json.writeEndObject();
+        }
+
+        private void writeNonEmpty(JsonGenerator json, String name, String value) throws IOException {
+            if (value != null && !value.isEmpty()) {
+                json.writeStringField(name, value);
+            }
+        }
+    }
 
     private MasterEntryJsonWriter() {}
 
@@ -56,7 +81,7 @@ public final class MasterEntryJsonWriter {
 
         // ID-line length: the sequence itself is not read (ignoreSequence), so entry.getSequence()
         // reports 0 and the count in the ID line is the only length available.
-        if (entry.getIdLineSequenceLength() > 0) {
+        if (!"SET".equalsIgnoreCase(entry.getDataClass()) && entry.getIdLineSequenceLength() > 0) {
             meta.setSequenceLength(entry.getIdLineSequenceLength());
         }
 
