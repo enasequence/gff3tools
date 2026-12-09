@@ -35,6 +35,8 @@ import uk.ac.ebi.embl.gff3tools.validation.meta.*;
  *       requires.
  *   <li>{@code CDS_PHASE_CODON_START_MISMATCH}: the phase of the 5'-most row and {@code codon_start}
  *       state the same reading frame ({@code phase = codon_start - 1}), so they must agree.
+ *   <li>{@code CDS_PHASE_INCONSISTENT}: each later row's phase follows from the 5'-most row's phase
+ *       and the lengths of the rows before it.
  * </ul>
  *
  * <p>The 5'-most row is the first in the reading order {@link CdsLayout} gives, the order the CDS is
@@ -46,6 +48,7 @@ public class CdsPhaseValidation implements Validation {
 
     private static final String PHASE_INVALID_RULE = "CDS_PHASE_INVALID";
     private static final String CODON_START_MISMATCH_RULE = "CDS_PHASE_CODON_START_MISMATCH";
+    private static final String INCONSISTENT_RULE = "CDS_PHASE_INCONSISTENT";
 
     private static final Set<String> VALID_PHASES = Set.of("0", "1", "2");
     private static final Set<String> VALID_CODON_START = Set.of("1", "2", "3");
@@ -56,6 +59,10 @@ public class CdsPhaseValidation implements Validation {
     private static final String CODON_START_MISMATCH_MESSAGE =
             "The phase of the first coding part of CDS \"%s\" at %s is %d, but codon_start is %d, which needs "
                     + "phase %d. Correct either the phase or codon_start.";
+
+    private static final String INCONSISTENT_MESSAGE =
+            "The phase of CDS \"%s\" at %s is %d, but it must be %d to continue the reading frame of the parts "
+                    + "before it.";
 
     @InjectContext
     private ValidationContext context;
@@ -103,6 +110,50 @@ public class CdsPhaseValidation implements Validation {
                         phase.get(),
                         codonStart.get(),
                         expectedPhase));
+            }
+        }
+
+        if (!violations.isEmpty()) {
+            throw new ValidationException(line, String.join("\n", violations));
+        }
+    }
+
+    @ValidationMethod(
+            rule = INCONSISTENT_RULE,
+            description =
+                    "The phase of each CDS row after the 5'-most one follows from the phase and lengths of the rows before it",
+            type = ANNOTATION)
+    public void validateInconsistent(GFF3Annotation annotation, int line) throws ValidationException {
+        List<String> violations = new ArrayList<>();
+
+        // Rows without an ID are skipped, as in CDS_PHASE_CODON_START_MISMATCH.
+        Collection<List<GFF3Feature>> cdsGroups = ValidationUtils.groupFeaturesById(
+                        annotation, feature -> isCds(feature) && feature.getId().isPresent())
+                .values();
+        for (List<GFF3Feature> rows : cdsGroups) {
+            if (rows.size() < 2) {
+                continue;
+            }
+            CdsLayout layout = new CdsLayout(rows);
+            List<GFF3Feature> readingOrder = layout.readingOrder();
+            Optional<Integer> firstPhase = parsePhase(readingOrder.get(0));
+            if (firstPhase.isEmpty()) {
+                continue;
+            }
+
+            // Rule: every expected phase follows from the 5'-most row, so one wrong row is reported once
+            // and the rows after it are still checked against the right value.
+            List<Integer> expected = layout.phases(firstPhase.get());
+            for (int i = 1; i < readingOrder.size(); i++) {
+                GFF3Feature row = readingOrder.get(i);
+                Optional<Integer> phase = parsePhase(row);
+                if (phase.isPresent() && !phase.get().equals(expected.get(i))) {
+                    violations.add(INCONSISTENT_MESSAGE.formatted(
+                            row.getId().orElseThrow(),
+                            ValidationUtils.getLocationString(row),
+                            phase.get(),
+                            expected.get(i)));
+                }
             }
         }
 

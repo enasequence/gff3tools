@@ -25,6 +25,7 @@ import uk.ac.ebi.embl.api.entry.sequence.Sequence;
 import uk.ac.ebi.embl.gff3tools.exception.ValidationException;
 import uk.ac.ebi.embl.gff3tools.gff3.*;
 import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3SequenceRegion;
+import uk.ac.ebi.embl.gff3tools.utils.CdsLayout;
 import uk.ac.ebi.embl.gff3tools.utils.ConversionUtils;
 import uk.ac.ebi.embl.gff3tools.utils.CoordinateShiftUtils;
 import uk.ac.ebi.embl.gff3tools.utils.Gff3Utils;
@@ -180,7 +181,10 @@ public class GFF3AnnotationFactory {
             shiftPositions(baseAttributes, layout);
         }
 
-        for (Segment segment : getSegments(ffFeature, layout)) {
+        List<Segment> segments = getSegments(ffFeature, layout);
+        List<String> phases = getRowPhases(ffFeature, segments, baseAttributes);
+        for (int i = 0; i < segments.size(); i++) {
+            Segment segment = segments.get(i);
             Map<String, List<String>> attributes = new LinkedHashMap<>(baseAttributes);
 
             GFF3Feature gff3Feature = new GFF3Feature(
@@ -194,7 +198,7 @@ public class GFF3AnnotationFactory {
                     segment.end(),
                     score,
                     segment.strand(),
-                    getPhase(ffFeature));
+                    phases.get(i));
             gff3Feature.addAttributes(attributes);
             gff3Feature.setCoordinatePartiality(segment.startPartial(), segment.endPartial());
             validationEngine.validate(gff3Feature, -1);
@@ -487,6 +491,53 @@ public class GFF3AnnotationFactory {
         }
 
         return ".";
+    }
+
+    /**
+     * The phase of each row, in the order of {@code segments}. A CDS's 5'-most row takes
+     * {@link #getPhase}, and each later row in reading order follows from the phase and length of the
+     * row before it, using the same {@link CdsLayout} that {@code CDS_PHASE_INCONSISTENT} checks with.
+     * Other features, single-row CDS and a first phase outside 0..2 keep one value on every row.
+     */
+    private List<String> getRowPhases(
+            Feature ffFeature, List<Segment> segments, Map<String, List<String>> baseAttributes) {
+        String firstPhase = getPhase(ffFeature);
+        if (!ffFeature.getName().equalsIgnoreCase("CDS")
+                || segments.size() < 2
+                || !Set.of("0", "1", "2").contains(firstPhase)) {
+            return Collections.nCopies(segments.size(), firstPhase);
+        }
+
+        // GFF3Feature.phase is final, so the rows are laid out first with only what CdsLayout reads:
+        // coordinates, strand and trans_splicing.
+        List<GFF3Feature> rows = new ArrayList<>();
+        for (Segment segment : segments) {
+            GFF3Feature row = new GFF3Feature(
+                    Optional.empty(),
+                    Optional.empty(),
+                    "",
+                    Optional.empty(),
+                    ".",
+                    ffFeature.getName(),
+                    segment.start(),
+                    segment.end(),
+                    ".",
+                    segment.strand(),
+                    firstPhase);
+            if (baseAttributes.containsKey(GFF3Attributes.TRANS_SPLICING)) {
+                row.addAttributes(GFF3Attributes.TRANS_SPLICING, baseAttributes.get(GFF3Attributes.TRANS_SPLICING));
+            }
+            rows.add(row);
+        }
+
+        // Rule: each later row's phase follows from the phase and length of the row before it.
+        CdsLayout cdsLayout = new CdsLayout(rows);
+        List<Integer> phasesInReadingOrder = cdsLayout.phases(Integer.parseInt(firstPhase));
+        Map<GFF3Feature, Integer> phaseByRow = new IdentityHashMap<>();
+        for (int i = 0; i < phasesInReadingOrder.size(); i++) {
+            phaseByRow.put(cdsLayout.readingOrder().get(i), phasesInReadingOrder.get(i));
+        }
+        return rows.stream().map(row -> String.valueOf(phaseByRow.get(row))).toList();
     }
 
     /** Flat file location partiality to GFF3 feature partiality */
