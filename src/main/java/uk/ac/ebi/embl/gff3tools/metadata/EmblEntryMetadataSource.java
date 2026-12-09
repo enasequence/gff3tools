@@ -10,18 +10,21 @@
  */
 package uk.ac.ebi.embl.gff3tools.metadata;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import uk.ac.ebi.embl.api.entry.Entry;
+import uk.ac.ebi.embl.api.entry.XRef;
 import uk.ac.ebi.embl.api.entry.feature.SourceFeature;
 import uk.ac.ebi.embl.api.entry.qualifier.Qualifier;
+import uk.ac.ebi.embl.flatfile.FlatFileDateUtils;
 import uk.ac.ebi.ena.taxonomy.taxon.Taxon;
 
 /**
- * An {@link MasterMetadataSource} that adapts a parsed EMBL flatfile {@link Entry}
- * (master entry) into {@link MasterMetadata}. Maps all available Entry fields to the
- * metadata model for backward compatibility.
- *
- * <p>Acts as a global fallback: returns the same metadata for any seqId query.
+ * Adapts a parsed EMBL master {@link Entry} into {@link MasterMetadata}. It is a global
+ * fallback (same metadata for any seqId), so extraction is deliberately partial; see
+ * docs/master-embl-extraction-limitations.md.
  */
 public class EmblEntryMetadataSource implements MasterMetadataSource {
 
@@ -46,6 +49,23 @@ public class EmblEntryMetadataSource implements MasterMetadataSource {
 
     private static MasterMetadata fromEntry(Entry entry) {
         MasterMetadata meta = new MasterMetadata();
+        meta.setId(entry.getId());
+        // The reader never sets contigDataclass or wgsSet, so an EMBL master can't signal WGS contigs.
+        meta.setContigDataclass(entry.getContigDataclass());
+        // Reader and writer both use the JVM default zone; getLocalDate avoids a one-day shift.
+        if (entry.getFirstPublic() != null) {
+            meta.setFirstPublic(
+                    FlatFileDateUtils.getLocalDate(entry.getFirstPublic()).toString());
+        }
+        if (entry.getLastUpdated() != null) {
+            meta.setLastUpdated(
+                    FlatFileDateUtils.getLocalDate(entry.getLastUpdated()).toString());
+        }
+        meta.setFirstPublicRelease(entry.getFirstPublicRelease());
+        meta.setLastUpdatedRelease(entry.getLastUpdatedRelease());
+        // No length: the ID-line number isn't per-entry (SET masters hold a contig count, "63 SQ").
+
+        // The DTO can't hold repeated or valueless qualifiers; keep the first value.
 
         if (entry.getPrimaryAccession() != null) {
             meta.setAccession(entry.getPrimaryAccession());
@@ -80,6 +100,35 @@ public class EmblEntryMetadataSource implements MasterMetadataSource {
         // fields from there.
         SourceFeature sourceFeature = entry.getPrimarySourceFeature();
         if (sourceFeature != null) {
+            var fields = new LinkedHashMap<String, String>();
+            for (Qualifier qualifier : sourceFeature.getQualifiers()) {
+                if (qualifier.getValue() != null
+                        && !"organism".equals(qualifier.getName())
+                        && !("db_xref".equals(qualifier.getName())
+                                && qualifier.getValue().startsWith("taxon:"))) {
+                    fields.putIfAbsent(qualifier.getName(), qualifier.getValue());
+                }
+            }
+            // The ID-line molecule type wins; the qualifier is only a fallback.
+            if (meta.getMoleculeType() == null
+                    && sourceFeature.getQualifiers("mol_type").size() == 1) {
+                meta.setMoleculeType(fields.get("mol_type"));
+            }
+            // The DTO holds a single chromosome-type qualifier, so skip when ambiguous.
+            var types = java.util.List.of("chromosome", "plasmid", "segment", "linkage_group").stream()
+                    .filter(name -> sourceFeature.getQualifiers(name).size() == 1 && fields.containsKey(name))
+                    .toList();
+            long typeCount = java.util.List.of("chromosome", "plasmid", "segment", "linkage_group").stream()
+                    .filter(name -> !sourceFeature.getQualifiers(name).isEmpty())
+                    .count();
+            if (typeCount == 1 && types.size() == 1) {
+                meta.setChromosomeType(types.get(0));
+                meta.setChromosomeName(fields.get(types.get(0)));
+            }
+            if (sourceFeature.getQualifiers("organelle").size() == 1) {
+                meta.setChromosomeLocation(fields.get("organelle"));
+            }
+            if (!fields.isEmpty()) meta.setSearchFields(fields);
             Taxon taxon = sourceFeature.getTaxon();
             if (taxon != null) {
                 if (taxon.getScientificName() != null) {
@@ -140,6 +189,59 @@ public class EmblEntryMetadataSource implements MasterMetadataSource {
                     .toList());
         }
 
+        List<XRef> globalXRefs = entry.getXRefs().stream()
+                .filter(EmblEntryMetadataSource::isGlobalXRef)
+                .toList();
+        if (!globalXRefs.isEmpty()) {
+            meta.setPublications(globalXRefs.stream()
+                    .map(xref -> {
+                        CrossReference result = new CrossReference();
+                        result.setSource(xref.getDatabase());
+                        result.setId(xref.getPrimaryAccession());
+                        result.setSecondaryId(xref.getSecondaryAccession());
+                        return result;
+                    })
+                    .toList());
+            if (meta.getProject() == null) {
+                globalXRefs.stream()
+                        .filter(x -> "BioProject".equalsIgnoreCase(x.getDatabase()))
+                        .map(XRef::getPrimaryAccession)
+                        .filter(java.util.Objects::nonNull)
+                        .findFirst()
+                        .ifPresent(meta::setProject);
+            }
+            globalXRefs.stream()
+                    .filter(x -> "BioSample".equalsIgnoreCase(x.getDatabase()))
+                    .map(XRef::getPrimaryAccession)
+                    .filter(java.util.Objects::nonNull)
+                    .findFirst()
+                    .ifPresent(meta::setSample);
+        }
+
+        // References aren't extracted: the DTO can't round-trip EMBL publication subtypes/locations.
         return meta;
+    }
+
+    private static final Pattern RUN_ACCESSION = Pattern.compile("^[EDS]RR\\d+$");
+
+    /**
+     * Keeps only master DRs that hold for every entry, since this source is applied to all of
+     * them. Anything else (MD5, ENA-CON, literature, links to individual sequences) would be
+     * stamped on every entry. BioProject is kept only to fill PR; the mapper doesn't emit it as DR.
+     */
+    static boolean isGlobalXRef(XRef xref) {
+        String database = xref.getDatabase();
+        String primary = xref.getPrimaryAccession();
+        if (database == null || primary == null || primary.isBlank()) {
+            return false;
+        }
+        if ("BioSample".equalsIgnoreCase(database) || "BioProject".equalsIgnoreCase(database)) {
+            return true;
+        }
+        if ("ENA".equalsIgnoreCase(database)) {
+            return RUN_ACCESSION.matcher(primary.trim()).matches()
+                    || "SET".equalsIgnoreCase(xref.getSecondaryAccession());
+        }
+        return false;
     }
 }

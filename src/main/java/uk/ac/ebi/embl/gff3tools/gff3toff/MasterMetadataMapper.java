@@ -76,7 +76,7 @@ final class MasterMetadataMapper {
         mapEntryFields(m, sequenceRegion, entry, sequence, sourceFt, isWgsContig);
         mapTaxonomy(m, sourceFt, isWgsContig);
         mapReferencesAndCrossReferences(m, entry, isWgsContig, contigLength);
-        mapDatesAndLength(m, entry, isWgsContig, contigLength);
+        mapDatesAndLength(m, sequenceRegion, entry, isWgsContig, contigLength);
         mapSampleAndSearchFields(m, entry, sourceFt, isWgsContig);
     }
 
@@ -204,7 +204,9 @@ final class MasterMetadataMapper {
                 sourceFt.setTaxon(taxon);
             }
             if (m.getLineage() != null) {
-                taxon.setLineage(m.getLineage());
+                String lineage = m.getLineage();
+                // The OC writer supplies the final period.
+                taxon.setLineage(lineage.endsWith(".") ? lineage.substring(0, lineage.length() - 1) : lineage);
             }
             if (m.getScientificName() != null && taxon.getScientificName() == null) {
                 taxon.setScientificName(m.getScientificName());
@@ -241,36 +243,51 @@ final class MasterMetadataMapper {
 
         // DR lines: database cross-references (ordered to match EMBL convention)
         if (m.getMd5() != null) {
-            entry.addXRef(new XRef("MD5", m.getMd5()));
+            addXRefIfAbsent(entry, "MD5", m.getMd5(), null);
         }
         // For WGS contigs the reference flatfile points back to two SET accessions
         // before the run accession: the master entry (m.accession) and the WGS root
         // set (6-char letter prefix from m.wgsSet + 9 zeros, e.g. "CAXMYH01" → "CAXMYH000000000").
         if (isWgsContig) {
             if (m.getAccession() != null) {
-                entry.addXRef(new XRef("ENA", m.getAccession(), "SET"));
+                addXRefIfAbsent(entry, "ENA", m.getAccession(), "SET");
             }
             String rootSet = wgsRootSetAccession(m.getWgsSet());
             if (rootSet != null) {
-                entry.addXRef(new XRef("ENA", rootSet, "SET"));
+                addXRefIfAbsent(entry, "ENA", rootSet, "SET");
             }
         }
         if (m.getRunAccessions() != null) {
             for (String run : m.getRunAccessions()) {
-                entry.addXRef(new XRef("ENA", run));
+                addXRefIfAbsent(entry, "ENA", run, null);
             }
         }
-        // Publications (e.g., BioSample). BioProject is skipped — handled via project → PR line.
+        // BioProject is never emitted as DR (existing contract).
         if (m.getPublications() != null) {
             for (CrossReference pub : m.getPublications()) {
                 if (pub.getSource() != null && pub.getId() != null && !"BioProject".equalsIgnoreCase(pub.getSource())) {
-                    entry.addXRef(new XRef(pub.getSource(), pub.getId()));
+                    addXRefIfAbsent(entry, pub.getSource(), pub.getId(), pub.getSecondaryId());
                 }
             }
         }
     }
 
-    private void mapDatesAndLength(MasterMetadata m, Entry entry, boolean isWgsContig, long contigLength) {
+    /** Xrefs that differ only by secondary accession are kept: the secondary is data. */
+    private void addXRefIfAbsent(Entry entry, String database, String primary, String secondary) {
+        if (entry.getXRefs().stream()
+                .noneMatch(x -> sameDatabase(database, x.getDatabase())
+                        && Objects.equals(primary, x.getPrimaryAccession())
+                        && Objects.equals(secondary, x.getSecondaryAccession()))) {
+            entry.addXRef(new XRef(database, primary, secondary));
+        }
+    }
+
+    private static boolean sameDatabase(String a, String b) {
+        return a == null ? b == null : a.equalsIgnoreCase(b);
+    }
+
+    private void mapDatesAndLength(
+            MasterMetadata m, GFF3SequenceRegion sequenceRegion, Entry entry, boolean isWgsContig, long contigLength) {
         // DT lines: first public and last updated (dates + release numbers)
         if (m.getFirstPublic() != null) {
             Date date = ReferenceMapper.parseDate(m.getFirstPublic());
@@ -302,6 +319,7 @@ final class MasterMetadataMapper {
         // For non-WGS entries, the IDWriter only uses idLineSequenceLength for
         // SET/master/annotationOnlyCON entries, so for non-SET entries we set
         // annotationOnlyCON so the IDWriter picks up the length.
+        // EMBL masters carry no length, so fall back to ##sequence-region; otherwise the entry is "0 BP".
         if (isWgsContig) {
             if (contigLength > 0) {
                 entry.setIdLineSequenceLength(contigLength);
@@ -312,6 +330,14 @@ final class MasterMetadataMapper {
             if (!"SET".equals(entry.getDataClass())) {
                 entry.setAnnotationOnlyCON(true);
             }
+        } else {
+            long regionLength = sequenceRegion.end() - sequenceRegion.start() + 1;
+            if (regionLength > 0) {
+                entry.setIdLineSequenceLength(regionLength);
+                if (!"SET".equals(entry.getDataClass())) {
+                    entry.setAnnotationOnlyCON(true);
+                }
+            }
         }
     }
 
@@ -319,11 +345,15 @@ final class MasterMetadataMapper {
         // Sample: DR BioSample line. BioSample is a tripartite EBI/NCBI/DDBJ
         // collaboration, so SAMEA, SAMN, and SAMD are all valid BioSample accessions.
         // ERS accessions are ENA sample aliases, not BioSample identifiers, and are skipped.
+        // The sample-derived DR has no secondary, so skip it if any BioSample DR already names it.
         if (m.getSample() != null
                 && (m.getSample().startsWith("SAMEA")
                         || m.getSample().startsWith("SAMN")
-                        || m.getSample().startsWith("SAMD"))) {
-            entry.addXRef(new XRef("BioSample", m.getSample()));
+                        || m.getSample().startsWith("SAMD"))
+                && entry.getXRefs().stream()
+                        .noneMatch(x -> sameDatabase("BioSample", x.getDatabase())
+                                && Objects.equals(m.getSample(), x.getPrimaryAccession()))) {
+            addXRefIfAbsent(entry, "BioSample", m.getSample(), null);
         }
 
         // Search fields: source feature qualifiers (geo_loc_name, collection_date, isolate, etc.)
