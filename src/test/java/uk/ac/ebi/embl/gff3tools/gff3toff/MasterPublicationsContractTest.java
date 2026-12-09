@@ -29,6 +29,25 @@ class MasterPublicationsContractTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
+    void lineageIsStoredWithoutWriterTerminator() {
+        for (String lineage : new String[] {"Eukaryota; Metazoa.", "Eukaryota; Metazoa"}) {
+            MasterMetadata metadata = new MasterMetadata();
+            metadata.setLineage(lineage);
+            MasterMetadataProvider provider = new MasterMetadataProvider();
+            provider.addSource(seqId -> Optional.of(metadata));
+            var source = new uk.ac.ebi.embl.api.entry.feature.FeatureFactory().createSourceFeature();
+            new MasterMetadataMapper(provider, new SourceQualifierMapper())
+                    .apply(
+                            new GFF3SequenceRegion("seq1", Optional.empty(), 1, 100),
+                            new Entry(),
+                            mock(Sequence.class),
+                            source);
+            assertEquals("Eukaryota; Metazoa", source.getTaxon().getLineage());
+            assertEquals(lineage, metadata.getLineage());
+        }
+    }
+
+    @Test
     void producerPublicationsPreserveDistinctIdsInDrOutput() throws Exception {
         MasterMetadata metadata = objectMapper.readValue(
                 """

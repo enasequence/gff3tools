@@ -204,7 +204,9 @@ final class MasterMetadataMapper {
                 sourceFt.setTaxon(taxon);
             }
             if (m.getLineage() != null) {
-                taxon.setLineage(m.getLineage());
+                String lineage = m.getLineage();
+                // The OC writer supplies the final period.
+                taxon.setLineage(lineage.endsWith(".") ? lineage.substring(0, lineage.length() - 1) : lineage);
             }
             if (m.getScientificName() != null && taxon.getScientificName() == null) {
                 taxon.setScientificName(m.getScientificName());
