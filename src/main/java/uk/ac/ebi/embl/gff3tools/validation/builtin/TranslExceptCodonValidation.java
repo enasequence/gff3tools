@@ -73,9 +73,9 @@ public class TranslExceptCodonValidation implements Validation {
     private static final String READING_FRAME_MESSAGE =
             "A transl_except must name a codon in the CDS's reading frame:%s";
     private static final String OUT_OF_FRAME_VIOLATION =
-            "\nCDS \"%s\" at %s: \"%s\" starts %d base%s into a codon on strand \"%s\" (codon_start=%d)";
+            "\nCDS \"%s\" at %s: \"%s\" starts %d base%s into a codon on strand \"%s\" (%s)";
     private static final String BEFORE_FIRST_CODON_VIOLATION =
-            "\nCDS \"%s\" at %s: \"%s\" starts before the first full codon (codon_start=%d)";
+            "\nCDS \"%s\" at %s: \"%s\" starts before the first full codon (%s)";
     private static final String INVALID_CODON_START_MESSAGE =
             "codon_start must be 1, 2 or 3 to place a transl_except in the reading frame:"
                     + "\nCDS \"%s\" at %s has codon_start \"%s\"";
@@ -237,7 +237,8 @@ public class TranslExceptCodonValidation implements Validation {
 
         long first = span.get().first();
         if (first < codonStart) {
-            return Optional.of(BEFORE_FIRST_CODON_VIOLATION.formatted(cds.id(), cds.location(), text, codonStart));
+            return Optional.of(
+                    BEFORE_FIRST_CODON_VIOLATION.formatted(cds.id(), cds.location(), text, frameOf(cds, codonStart)));
         }
         long intoCodon = (first - codonStart) % 3;
         if (intoCodon == 0) {
@@ -250,7 +251,20 @@ public class TranslExceptCodonValidation implements Validation {
                 intoCodon,
                 intoCodon == 1 ? "" : "s",
                 span.get().strand(),
-                codonStart));
+                frameOf(cds, codonStart)));
+    }
+
+    /**
+     * The reading frame as the message shows it: {@code codon_start}, and the phase of the CDS's
+     * 5'-most row where it is 0, 1 or 2. A codon_start derived from the phase is then shown next to
+     * the phase the submitter wrote; when both were written they agree, or CDS_PHASE_CODON_START_MISMATCH
+     * reports them.
+     */
+    private String frameOf(TranslExceptCds cds, int codonStart) {
+        String phase = cds.layout().readingOrder().get(0).getPhase();
+        return Set.of("0", "1", "2").contains(phase)
+                ? "codon_start=%d, phase %s".formatted(codonStart, phase)
+                : "codon_start=%d".formatted(codonStart);
     }
 
     /**
