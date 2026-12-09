@@ -227,6 +227,34 @@ class GFF3AnnotationFactoryTest {
         executeAndValidateGetParentFeature(gFF3AnnotationFactory, "intron", "matK", "mRNA_matK_1");
     }
 
+    @Test
+    public void cdsRowsGetTheirOwnPhaseInReadingOrder() throws ValidationException {
+        GFF3AnnotationFactory gFF3AnnotationFactory =
+                new GFF3AnnotationFactory(new ValidationEngineBuilder().build(), new GFF3DirectivesFactory());
+
+        Entry entry = new EntryFactory().createEntry();
+        entry.setPrimaryAccession("abc");
+        Sequence sequence = new SequenceFactory().createSequence();
+        sequence.setAccession("abc");
+        entry.setSequence(sequence);
+        createAndAddFeature(entry, "source", null);
+
+        // complement(join(1..100,201..300)): read from 201..300, whose 100 bases leave the next row phase 2.
+        Feature cds = new FeatureFactory().createFeature("CDS");
+        cds.addQualifier("codon_start", "1");
+        Join<Location> location = new Join<>();
+        location.addLocation(new LocationFactory().createLocalRange(1L, 100L));
+        location.addLocation(new LocationFactory().createLocalRange(201L, 300L));
+        location.setComplement(true);
+        cds.setLocations(location);
+        entry.addFeature(cds);
+
+        Map<Long, String> phaseByStart = gFF3AnnotationFactory.from(entry).getFeatures().stream()
+                .filter(feature -> feature.getName().equals("CDS"))
+                .collect(Collectors.toMap(GFF3Feature::getStart, GFF3Feature::getPhase));
+        assertEquals(Map.of(201L, "0", 1L, "2"), phaseByStart);
+    }
+
     private void createAndAddFeature(Entry entry, String featureName, Map<String, String> qualifiers) {
         FeatureFactory featureFactory = new FeatureFactory();
         Feature sourceFeature = featureFactory.createFeature(featureName);
