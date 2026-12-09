@@ -14,7 +14,6 @@ import static uk.ac.ebi.embl.gff3tools.validation.meta.ValidationType.ANNOTATION
 import static uk.ac.ebi.embl.gff3tools.validation.meta.ValidationType.FEATURE;
 
 import java.util.*;
-
 import uk.ac.ebi.embl.gff3tools.exception.ValidationException;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Annotation;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Attributes;
@@ -82,13 +81,15 @@ public class CdsPhaseValidation implements Validation {
         List<String> violations = new ArrayList<>();
 
         // Rows without an ID are skipped: each would be grouped on its own and taken as a 5'-most row.
-        Collection<List<GFF3Feature>> cdsGroups = ValidationUtils.groupFeaturesById(annotation, feature -> isCds(feature) && feature.getId().isPresent()).values();
+        Collection<List<GFF3Feature>> cdsGroups = ValidationUtils.groupFeaturesById(
+                        annotation, feature -> isCds(feature) && feature.getId().isPresent())
+                .values();
         for (List<GFF3Feature> rows : cdsGroups) {
             List<GFF3Feature> readingOrder = new CdsLayout(rows).readingOrder();
             GFF3Feature fivePrimeMost = readingOrder.get(0);
 
             Optional<Integer> phase = parsePhase(fivePrimeMost);
-            Optional<Integer> codonStart = findCodonStart(readingOrder);
+            Optional<Integer> codonStart = findCodonStartOnCdsGroup(readingOrder);
             if (phase.isEmpty() || codonStart.isEmpty()) {
                 continue;
             }
@@ -119,8 +120,8 @@ public class CdsPhaseValidation implements Validation {
      * The codon_start of the 5'-most row, else of the first row in reading order that has one, where
      * it is 1, 2 or 3. Any other value is left alone here.
      */
-    private Optional<Integer> findCodonStart(List<GFF3Feature> readingOrder) {
-        return readingOrder.stream()
+    private Optional<Integer> findCodonStartOnCdsGroup(List<GFF3Feature> cdsGroupInReadingOrder) {
+        return cdsGroupInReadingOrder.stream()
                 .map(row -> row.getAttribute(GFF3Attributes.CODON_START))
                 .flatMap(Optional::stream)
                 .findFirst()
