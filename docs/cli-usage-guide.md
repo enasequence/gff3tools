@@ -419,7 +419,99 @@ $GFF3TOOLS translate \
 
 ---
 
-## Common options (all commands)
+## `merge` — merge GFF3 files into one
+
+Merges two or more GFF3 files into a single valid GFF3 document:
+
+* one `##gff-version 3.1.26` header at the top (each file's own header is dropped)
+* the annotation lines of every file, in input order
+* one `##FASTA` directive, followed by the FASTA sequences of every file, in input order
+
+```bash
+# Merge files in the order given
+$GFF3TOOLS merge -o merged.gff3 ERZ1.gff3 ERZ2.gff3 ERZ3.gff3
+
+# Gzip-compressed inputs are read directly, and can be mixed with plain ones
+$GFF3TOOLS merge -o merged.gff3 ERZ1.gff3.gz ERZ2.gff3
+
+# Merge every *.gff3 and *.gff3.gz file in a directory, sorted by file name
+$GFF3TOOLS merge -o merged.gff3 --input-dir ./analysis/
+
+# Write to stdout, e.g. to compress the output
+$GFF3TOOLS merge -o - ERZ1.gff3 ERZ2.gff3 | gzip > merged.gff3.gz
+```
+
+| Option | Description |
+|--------|-------------|
+| `-o`, `--output` | Output file ending in `.gff3` or `.txt`, or `-` for stdout. Required. The output is always uncompressed GFF3. |
+| `-d`, `--input-dir` | Merge all `*.gff3` and `*.gff3.gz` files directly in this directory, sorted by file name. The output file is skipped if it is in the same directory. At least two files are needed. |
+| `<input-file>...` | Two or more `.gff3` or `.gff3.gz` files, merged in the order given. Cannot be used with `--input-dir`. |
+
+Example:
+
+```text
+ERZ1.gff3                                 ERZ2.gff3
+##gff-version 3                           ##gff-version 3
+seq1  ENA  gene  1  100  .  +  .  ID=g1   seq2  ENA  gene  1  50  .  +  .  ID=g2
+##FASTA                                   ##FASTA
+>seq1|g1                                  >seq2|g2
+MKVLAAGIVG                                MTEYKLVVVG
+
+merged.gff3
+##gff-version 3.1.26
+seq1  ENA  gene  1  100  .  +  .  ID=g1
+seq2  ENA  gene  1  50  .  +  .  ID=g2
+##FASTA
+>seq1|g1
+MKVLAAGIVG
+>seq2|g2
+MTEYKLVVVG
+```
+
+### How it works
+
+The merge streams the files and does not parse or validate their contents, so it is fast and
+uses little memory whatever the file size (one 256 KB buffer; a few GB merge with `-Xmx32m`).
+
+### Input rules
+
+The merge only checks what it needs to produce a well-formed file. To check the contents, run
+`validation` on the merged output.
+
+| Input | Result |
+|-------|--------|
+| First non-blank line is not `##gff-version 3[.x[.y]]` | Fails (exit code `10`) |
+| First line longer than 128 bytes (e.g. a binary file, or a file without newlines) | Fails after reading 128 bytes (exit code `10`) |
+| A line starting with `>` before any `##FASTA` line | Fails (exit code `10`); copying it would put sequences among the annotations |
+| `##FASTA` with trailing spaces | Accepted; the output has a clean `##FASTA` line |
+| A file that does not end with a newline | A newline is added, so lines from two files are never joined |
+| A file without a FASTA section | Its annotations are merged; it adds nothing to the FASTA section |
+| A gzip-compressed file (including bgzip) | Decompressed automatically. Gzip is detected from the file content, not the `.gz` name |
+| A truncated or corrupt gzip file | Fails (exit code `10`), e.g. `Failed to read ERZ1: Unexpected end of ZLIB input stream` |
+| An input file that does not exist | Fails (exit code `12`) |
+| An input that is not a `.gff3` or `.gff3.gz` file (e.g. `.zip`, `.txt`) | Fails before it is read (exit code `2`): `Unrecognized file format: <file>; merge reads .gff3 and .gff3.gz files` |
+| An output name that does not end in `.gff3` or `.txt` (e.g. `merged.zip`, `merged.gff3.gz`) | Fails before any input is read (exit code `2`): `Unrecognized output format: <file>; merge writes .gff3 or .txt files` |
+| Only one input (one file given, or one file in `--input-dir`) | Fails (exit code `2`): `Only 1 GFF3 file found (<file>); merge needs at least 2` |
+| No `.gff3` or `.gff3.gz` files in `--input-dir` | Fails (exit code `2`): `No .gff3 or .gff3.gz files found in <dir>` |
+| No inputs, or both `--input-dir` and file paths | Fails (exit code `2`) |
+| The output cannot be written (e.g. disk full, no permission) | Fails (exit code `11`) |
+
+Notes:
+
+* Input files must not change while the merge runs, because each file is read twice.
+* A gzip input takes longer than a plain one: the second pass cannot jump to `##FASTA` inside
+  compressed data, so it decompresses the annotation part again. For example, merging
+  2 × 500 MB took 1.6 s from plain files and 2.5 s from `.gz` files.
+* `merge` does not take `--fail-fast`, `--rules` or `--fixes`.
+* Validate the merged result if needed:
+
+```bash
+$GFF3TOOLS merge -o merged.gff3 ERZ1.gff3 ERZ2.gff3 && $GFF3TOOLS validation merged.gff3
+```
+
+---
+
+## Common options (`conversion`, `validation`, `translate`)
 
 ### `--fail-fast`
 
