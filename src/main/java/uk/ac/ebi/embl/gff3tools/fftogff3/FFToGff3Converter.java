@@ -37,9 +37,10 @@ public class FFToGff3Converter implements Converter {
 
     private final ValidationEngine validationEngine;
     private final Path masterOutputPath;
+    private final Consumer<MasterMetadata> masterSink;
 
     public FFToGff3Converter(ValidationEngine validationEngine) {
-        this(validationEngine, null);
+        this(validationEngine, (Path) null);
     }
 
     /**
@@ -49,6 +50,19 @@ public class FFToGff3Converter implements Converter {
     public FFToGff3Converter(ValidationEngine validationEngine, Path masterOutputPath) {
         this.validationEngine = validationEngine;
         this.masterOutputPath = masterOutputPath;
+        this.masterSink = null;
+    }
+
+    /**
+     * As {@link #FFToGff3Converter(ValidationEngine, Path)}, but the master record is handed to
+     * {@code masterSink} instead of being written, so the caller can persist it once its own output
+     * is safely in place. The sink is called only after the conversion completed without errors;
+     * an input with no entry fails with a {@link ReadException} as it does when writing.
+     */
+    public FFToGff3Converter(ValidationEngine validationEngine, Consumer<MasterMetadata> masterSink) {
+        this.validationEngine = validationEngine;
+        this.masterOutputPath = null;
+        this.masterSink = masterSink;
     }
 
     public void convert(BufferedReader reader, BufferedWriter writer)
@@ -73,7 +87,7 @@ public class FFToGff3Converter implements Converter {
      * record). It runs before conversion, which may modify the entry.
      */
     private Consumer<Entry> firstEntryObserver(AtomicReference<MasterMetadata> firstEntryMaster) {
-        if (masterOutputPath == null) {
+        if (masterOutputPath == null && masterSink == null) {
             return entry -> {};
         }
         AtomicBoolean warned = new AtomicBoolean();
@@ -87,11 +101,15 @@ public class FFToGff3Converter implements Converter {
     }
 
     private void writeMasterEntry(MasterMetadata master) throws ReadException, WriteException {
-        if (masterOutputPath == null) {
+        if (masterOutputPath == null && masterSink == null) {
             return;
         }
         if (master == null) {
             throw new ReadException("No entry found in the input; cannot write the master entry");
+        }
+        if (masterSink != null) {
+            masterSink.accept(master);
+            return;
         }
         try {
             MasterEntryJsonWriter.write(master, masterOutputPath);

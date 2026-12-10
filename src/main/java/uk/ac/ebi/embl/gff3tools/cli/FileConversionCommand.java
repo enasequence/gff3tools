@@ -11,11 +11,14 @@
 package uk.ac.ebi.embl.gff3tools.cli;
 
 import java.io.*;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
 import picocli.CommandLine;
 import uk.ac.ebi.embl.gff3tools.Converter;
@@ -25,6 +28,8 @@ import uk.ac.ebi.embl.gff3tools.exception.FormatSupportException;
 import uk.ac.ebi.embl.gff3tools.fftogff3.FFToGff3Converter;
 import uk.ac.ebi.embl.gff3tools.fftogff3.FastaToGff3Converter;
 import uk.ac.ebi.embl.gff3tools.gff3toff.Gff3ToFFConverter;
+import uk.ac.ebi.embl.gff3tools.metadata.MasterEntryJsonWriter;
+import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadata;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadataProvider;
 import uk.ac.ebi.embl.gff3tools.metrics.MetricsCollector;
 import uk.ac.ebi.embl.gff3tools.sequence.SequenceLookup;
@@ -122,6 +127,10 @@ public class FileConversionCommand extends AbstractCommand {
                 throw new CLIException("--output-master-entry is only supported for EMBL to GFF3 conversion");
             }
 
+            if (masterOutputPath != null) {
+                rejectMasterOutputConflicts(toStdout);
+            }
+
             if (fastaToGff3) {
                 // Only this direction generates gaps, so this is the only direction whose gap
                 // options mean anything.
@@ -152,6 +161,7 @@ public class FileConversionCommand extends AbstractCommand {
                     : null;
 
             final FileSequenceSource inputFastaSourceFinal = inputFastaSource;
+            final AtomicReference<MasterMetadata> generatedMaster = new AtomicReference<>();
             WriterAction writeAction = writer -> {
                 // FASTA -> GFF3 reads the sequence exclusively through the shared FileSequenceSource,
                 // so we avoid opening (and, for gzip, decompressing) the input a second time here.
@@ -183,8 +193,13 @@ public class FileConversionCommand extends AbstractCommand {
                     MetricsCollector metrics = metricsFilePath != null ? new MetricsCollector() : null;
                     try (ValidationEngine engine = initValidationEngine(ruleOverrides, fixOverrides, providers)) {
                         engine.setMetrics(metrics);
-                        Converter converter =
-                                getConverter(engine, fromFileType, toFileType, inputFastaSourceFinal, sequenceLookup);
+                        Converter converter = getConverter(
+                                engine,
+                                fromFileType,
+                                toFileType,
+                                inputFastaSourceFinal,
+                                sequenceLookup,
+                                generatedMaster);
                         try {
                             converter.convert(inputReader, writer);
                         } finally {
@@ -202,9 +217,59 @@ public class FileConversionCommand extends AbstractCommand {
                     writeAction.run(stdout);
                 }
             }
+            // The master is persisted only now: the GFF3 is flushed, closed, its metrics reported and
+            // (for a file) moved into place, so a failed conversion never leaves a master behind.
+            MasterMetadata master = generatedMaster.get();
+            if (master != null) {
+                MasterEntryJsonWriter.write(master, masterOutputPath);
+            }
         } catch (Exception e) {
             throw new RuntimeException(e.getMessage(), e);
         }
+    }
+
+    /** Rejects a master output path that is, or resolves to, a file this command reads or writes. */
+    private void rejectMasterOutputConflicts(boolean toStdout) throws CLIException {
+        if (isStdioSentinel(masterOutputPath)) {
+            throw new CLIException("--output-master-entry needs a file path; '-' (stdout) is not supported");
+        }
+        if (Files.isDirectory(masterOutputPath)) {
+            throw new CLIException("--output-master-entry must be a file path, not a directory: " + masterOutputPath);
+        }
+        Map<String, Path> others = new LinkedHashMap<>();
+        if (!toStdout) others.put("the output file", outputFilePath);
+        if (inputFilePath != null && !isStdioSentinel(inputFilePath)) others.put("the input file", inputFilePath);
+        if (masterFilePath != null) others.put("the --master-entry file", masterFilePath);
+        if (fastaOutputPath != null) others.put("the --output-sequence file", fastaOutputPath);
+        if (metricsFilePath != null && !isStdioSentinel(metricsFilePath)) {
+            others.put("the --metrics file", metricsFilePath);
+        }
+        if (sequenceOptions.fastaHeaderPath != null) {
+            others.put("the --fasta-header file", sequenceOptions.fastaHeaderPath);
+        }
+        if (sequenceOptions.sequenceSpecs != null) {
+            for (String spec : sequenceOptions.sequenceSpecs) {
+                others.put(
+                        "the --sequence file " + spec, parseSequenceSpec(spec).path());
+            }
+        }
+        for (Map.Entry<String, Path> other : others.entrySet()) {
+            if (samePath(masterOutputPath, other.getValue())) {
+                throw new CLIException("--output-master-entry must not be the same file as " + other.getKey() + ": "
+                        + masterOutputPath);
+            }
+        }
+    }
+
+    private static boolean samePath(Path a, Path b) {
+        try {
+            if (Files.exists(a) && Files.exists(b)) {
+                return Files.isSameFile(a, b);
+            }
+        } catch (IOException e) {
+            // fall through to the lexical comparison
+        }
+        return a.toAbsolutePath().normalize().equals(b.toAbsolutePath().normalize());
     }
 
     /**
@@ -227,13 +292,16 @@ public class FileConversionCommand extends AbstractCommand {
             ConversionFileFormat inputFileType,
             ConversionFileFormat outputFileType,
             FileSequenceSource inputFastaSource,
-            SequenceLookup sequenceLookup)
+            SequenceLookup sequenceLookup,
+            AtomicReference<MasterMetadata> generatedMaster)
             throws FormatSupportException, CLIException {
         if (inputFileType == ConversionFileFormat.gff3 && outputFileType == ConversionFileFormat.embl) {
             return new Gff3ToFFConverter(engine, inputFilePath, sequenceLookup);
         } else if (inputFileType == ConversionFileFormat.embl && outputFileType == ConversionFileFormat.gff3) {
             // Master metadata (from -m) is registered on the engine via buildMetadataProvider
-            return new FFToGff3Converter(engine, masterOutputPath);
+            return masterOutputPath == null
+                    ? new FFToGff3Converter(engine)
+                    : new FFToGff3Converter(engine, generatedMaster::set);
         } else if (inputFileType == ConversionFileFormat.tsv && outputFileType == ConversionFileFormat.gff3) {
             // TSV to GFF3 conversion using sequencetools template processing
             return new TSVToGFF3Converter(engine, fastaOutputPath);

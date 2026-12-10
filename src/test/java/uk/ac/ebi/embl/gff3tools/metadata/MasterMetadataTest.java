@@ -160,6 +160,21 @@ class MasterMetadataTest {
     }
 
     @Test
+    void secondaryIdWinsOverSidWhateverTheOrderAndBlankCountsAsAbsent() throws Exception {
+        String json = "{\"publications\":["
+                + "{\"source\":\"X\",\"primaryId\":\"A\",\"sid\":\"old\",\"secondaryId\":\"new\"},"
+                + "{\"source\":\"X\",\"primaryId\":\"B\",\"secondaryId\":\"new\",\"sid\":\"old\"},"
+                + "{\"source\":\"X\",\"primaryId\":\"C\",\"secondaryId\":\" \",\"sid\":\"old\"},"
+                + "{\"source\":\"X\",\"primaryId\":\"D\",\"sid\":\"old\",\"secondaryId\":null}]}";
+        List<CrossReference> publications =
+                MAPPER.readValue(json, MasterMetadata.class).getPublications();
+        assertEquals("new", publications.get(0).getSecondaryId());
+        assertEquals("new", publications.get(1).getSecondaryId());
+        assertEquals("old", publications.get(2).getSecondaryId());
+        assertEquals("old", publications.get(3).getSecondaryId());
+    }
+
+    @Test
     void nullFieldsRemainNull() throws Exception {
         String json = "{\"id\":\"minimal\"}";
         MasterMetadata meta = MAPPER.readValue(json, MasterMetadata.class);

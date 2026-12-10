@@ -11,10 +11,11 @@
 package uk.ac.ebi.embl.gff3tools.metadata;
 
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +31,7 @@ import uk.ac.ebi.embl.api.entry.reference.Reference;
 import uk.ac.ebi.embl.api.entry.reference.Submission;
 import uk.ac.ebi.embl.api.entry.reference.Thesis;
 import uk.ac.ebi.embl.api.entry.reference.Unpublished;
+import uk.ac.ebi.embl.flatfile.FlatFileDateUtils;
 
 /**
  * Maps the references of a parsed EMBL flat file ({@link Reference}, RN/RP/RG/RA/RT/RL/RX lines)
@@ -43,6 +45,8 @@ public final class EntryReferenceMapper {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EntryReferenceMapper.class);
 
+    private static final Set<String> RX_SOURCES = Set.of("DOI", "PUBMED", "AGRICOLA");
+
     private EntryReferenceMapper() {}
 
     public static List<ReferenceData> map(List<Reference> references) {
@@ -53,6 +57,10 @@ public final class EntryReferenceMapper {
         for (Reference reference : references) {
             if (reference != null && reference.getPublication() != null) {
                 result.add(map(reference));
+            } else {
+                LOGGER.warn(
+                        "Skipping malformed reference {}: no publication",
+                        reference == null ? "(null)" : reference.getReferenceNumber());
             }
         }
         return result;
@@ -108,6 +116,10 @@ public final class EntryReferenceMapper {
                             ? null
                             : new ArrayList<>(patent.getApplicants()));
             data.setPatent(block);
+        } else if (publication instanceof Submission submission && submission.getDay() == null) {
+            // The schema requires a submittedDate for SUBMISSION; readers fall back to UNPUBLISHED without one.
+            LOGGER.warn("Submission reference {} has no date; mapping as unpublished", reference.getReferenceNumber());
+            data.setType("UNPUBLISHED");
         } else if (publication instanceof Submission submission) {
             data.setType("SUBMISSION");
             ReferenceData.ReferenceSubmission block = new ReferenceData.ReferenceSubmission();
@@ -153,7 +165,12 @@ public final class EntryReferenceMapper {
         }
         List<AuthorData> authors = new ArrayList<>();
         for (Person person : people) {
-            if (person == null) continue;
+            if (person == null
+                    || person.getSurname() == null
+                    || person.getSurname().isBlank()) {
+                LOGGER.warn("Dropping malformed author without a surname: {}", person);
+                continue;
+            }
             AuthorData author = new AuthorData();
             author.setSurname(person.getSurname());
             author.setFirstName(person.getFirstName());
@@ -168,13 +185,24 @@ public final class EntryReferenceMapper {
         }
         List<ReferenceData.Xref> result = new ArrayList<>();
         for (XRef xref : xrefs) {
+            // The schema needs a source from the RX vocabulary and a non-empty primaryId.
+            String source = xref == null || xref.getDatabase() == null
+                    ? null
+                    : xref.getDatabase().trim().toUpperCase(Locale.ROOT);
+            if (source == null
+                    || !RX_SOURCES.contains(source)
+                    || xref.getPrimaryAccession() == null
+                    || xref.getPrimaryAccession().isBlank()) {
+                LOGGER.warn("Dropping reference cross-reference without a valid source/primary id: {}", xref);
+                continue;
+            }
             ReferenceData.Xref out = new ReferenceData.Xref();
-            out.setSource(xref.getDatabase());
+            out.setSource(source);
             out.setPrimaryId(xref.getPrimaryAccession());
             out.setSecondaryId(xref.getSecondaryAccession());
             result.add(out);
         }
-        return result;
+        return result.isEmpty() ? null : result;
     }
 
     // The flat file's RL line ends in a full stop that the writer adds back, so keeping it would double it.
@@ -190,8 +218,8 @@ public final class EntryReferenceMapper {
         return date == null ? null : toLocalDate(date).toString();
     }
 
-    // The reader builds Dates at start-of-day in the JVM default zone, so read them back the same way.
+    // The reader builds Dates at start-of-day in the JVM default zone; getLocalDate reads them back the same way.
     private static LocalDate toLocalDate(Date date) {
-        return date.toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
+        return FlatFileDateUtils.getLocalDate(date);
     }
 }

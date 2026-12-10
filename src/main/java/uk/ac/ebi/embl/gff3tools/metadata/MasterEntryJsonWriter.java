@@ -22,14 +22,17 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import uk.ac.ebi.embl.api.entry.Entry;
 import uk.ac.ebi.embl.api.entry.XRef;
+import uk.ac.ebi.embl.flatfile.FlatFileDateUtils;
 
 /**
  * Builds the master-entry JSON (see docs/reference-data-v2/master-entry.schema.json) for a parsed
@@ -37,10 +40,15 @@ import uk.ac.ebi.embl.api.entry.XRef;
  *
  * <p>Starts from {@link EmblEntryMetadataSource} (identity, description, classification, taxonomy,
  * keywords, project) and adds what that source leaves out: references, DT dates and release
- * numbers, sequence length and DR cross-references. Fields the flat file does not carry (assembly
+ * numbers and references. Fields the flat file does not carry (assembly
  * level, chromosome, search fields, ...) are left out of the JSON rather than guessed.
  */
 public final class MasterEntryJsonWriter {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(MasterEntryJsonWriter.class);
+
+    /** DR databases that point at literature; everything else is per-entry and stays out of the master. */
+    private static final Set<String> LITERATURE_DATABASES = Set.of("EUROPEPMC", "PUBMED", "PMC", "DOI", "AGRICOLA");
 
     private static final DateTimeFormatter EMBL_DATE = DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH);
 
@@ -79,47 +87,37 @@ public final class MasterEntryJsonWriter {
         meta.setLastUpdated(emblDate(entry.getLastUpdated()));
         meta.setLastUpdatedRelease(entry.getLastUpdatedRelease());
 
-        // ID-line length: the sequence itself is not read (ignoreSequence), so entry.getSequence()
-        // reports 0 and the count in the ID line is the only length available.
-        if (!"SET".equalsIgnoreCase(entry.getDataClass()) && entry.getIdLineSequenceLength() > 0) {
-            meta.setSequenceLength(entry.getIdLineSequenceLength());
-        }
-
-        mapCrossReferences(entry, meta);
+        // No sequence length: the ID-line count is not per-entry (SET masters hold a contig count).
+        // The source already holds the DRs that are global (BioSample, run accessions, ENA SET) in
+        // publications/sample; they are kept as they are. Literature and database links (EuropePMC, RFAM,
+        // ...) are what the PR adds on top; Per-entry links (MD5, ENA-*, RFAM, ...) stay out and are logged.
+        addLiteratureCrossReferences(entry, meta);
         meta.setReferences(EntryReferenceMapper.map(entry.getReferences()));
         return meta;
     }
 
-    /**
-     * The inverse of the DR handling in GFF3Mapper: BioSample and MD5 have their own fields, ENA
-     * links without a secondary accession are run accessions, "ENA; ...; SET" links are rebuilt
-     * from the accession and wgsSet on the way back, and everything else is a publication.
-     */
-    private static void mapCrossReferences(Entry entry, MasterMetadata meta) {
-        List<String> runAccessions = new ArrayList<>();
-        List<CrossReference> publications = new ArrayList<>();
+    private static void addLiteratureCrossReferences(Entry entry, MasterMetadata meta) {
+        List<CrossReference> publications =
+                meta.getPublications() == null ? new ArrayList<>() : new ArrayList<>(meta.getPublications());
         for (XRef xref : entry.getXRefs()) {
             String db = xref.getDatabase();
             String id = xref.getPrimaryAccession();
-            if (db == null || id == null) continue;
-            if ("BioSample".equalsIgnoreCase(db)) {
-                meta.setSample(id);
-            } else if ("MD5".equalsIgnoreCase(db)) {
-                meta.setMd5(id);
-            } else if ("ENA".equalsIgnoreCase(db)) {
-                if (xref.getSecondaryAccession() == null) {
-                    runAccessions.add(id);
-                }
-            } else {
-                CrossReference publication = new CrossReference();
-                publication.setSource(db);
-                publication.setPrimaryId(id);
-                publication.setSecondaryId(xref.getSecondaryAccession());
-                publications.add(publication);
+            if (db == null || id == null || id.isBlank() || EmblEntryMetadataSource.isGlobalXRef(xref)) {
+                continue; // global ones are already in publications; valueless ones carry nothing
             }
+            if (!LITERATURE_DATABASES.contains(db.trim().toUpperCase(Locale.ROOT))) {
+                // Per-entry links (MD5, ENA-*, ENA CON/..., RFAM, ...) would be stamped on every entry of the
+                // set; only literature support is carried over. Say what was left out.
+                LOGGER.warn("Master entry: not carrying DR {}; {} (per-entry, not literature)", db, id);
+                continue;
+            }
+            CrossReference publication = new CrossReference();
+            publication.setSource(db);
+            publication.setPrimaryId(id);
+            publication.setSecondaryId(xref.getSecondaryAccession());
+            publications.add(publication);
         }
-        meta.setRunAccessions(runAccessions);
-        meta.setPublications(publications);
+        meta.setPublications(publications.isEmpty() ? null : publications);
     }
 
     /** Writes the JSON to {@code path}, replacing it atomically so a failure never leaves a partial file. */
@@ -140,10 +138,6 @@ public final class MasterEntryJsonWriter {
     private static String emblDate(Date date) {
         return date == null
                 ? null
-                : date.toInstant()
-                        .atZone(ZoneId.systemDefault())
-                        .toLocalDate()
-                        .format(EMBL_DATE)
-                        .toUpperCase(Locale.ENGLISH);
+                : FlatFileDateUtils.getLocalDate(date).format(EMBL_DATE).toUpperCase(Locale.ENGLISH);
     }
 }
