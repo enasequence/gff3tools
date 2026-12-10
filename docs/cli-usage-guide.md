@@ -137,6 +137,32 @@ $GFF3TOOLS conversion -m master.json OZ026791.embl OZ026791.gff3
 $GFF3TOOLS conversion -m master.embl OZ026791.embl OZ026791.gff3
 ```
 
+### Master entry output (`--output-master-entry` / `-om`)
+
+An EMBL to GFF3 conversion can write a master entry JSON describing the input as a
+by-product. The file follows the same schema `--master-entry` reads, so the output can be
+converted back to EMBL later. It is written only when the conversion succeeds and describes
+the first entry when the input holds several.
+
+The output path must differ from the GFF3 output, the input, `--master-entry`,
+`--output-sequence` and `--metrics` files; such a conflict is rejected before anything is written.
+The master JSON is written after the GFF3 output has been completed and moved into place.
+
+What the JSON holds: identity, dates, taxonomy, references, the DRs that are global (BioSample,
+run accessions, `ENA; ...; SET`) and literature/database links such as EuropePMC with their
+secondary ids. Entry-specific data is left out: no `sequenceLength` (the ID-line count is not a
+per-entry length), no `md5`, and no ENA links to individual sequences.
+
+**`sequenceVersion` (behaviour change).** The master now carries two versions: `version` is the
+DT line's "Version N" (entry updates) and `sequenceVersion` is the ID line's "SV N". When a master
+is read for GFF3 to EMBL conversion, the ID-line version is taken from the `##sequence-region`
+accession version first, then `sequenceVersion`, and only then `version`. Previously `version` alone
+drove the ID line, so a master with both fields now gives a different `SV` than before.
+
+```bash
+$GFF3TOOLS conversion -f embl -t gff3 --output-master-entry master.json OZ026791.embl OZ026791.gff3
+```
+
 ### Sequence sources (`--sequence`)
 
 Sequence data is required for validations that check nucleotide content (e.g. translation
