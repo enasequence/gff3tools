@@ -13,7 +13,9 @@ package uk.ac.ebi.embl.gff3tools.utils;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Attributes;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Feature;
@@ -86,6 +88,20 @@ public final class CdsLayout {
             phase = Math.floorMod(phase - segment.getLength(), 3);
         }
         return List.copyOf(phases);
+    }
+
+    /**
+     * The phase each segment should have, looked up by segment, given the phase of the 5'-most one.
+     * Empty when {@code firstPhase} is not 0, 1 or 2.
+     */
+    public Map<GFF3Feature, Integer> phaseByRow(int firstPhase) {
+        List<Integer> phases = phases(firstPhase);
+        // Identity, not equals: two rows with the same coordinates are still two rows.
+        Map<GFF3Feature, Integer> phaseByRow = new IdentityHashMap<>();
+        for (int i = 0; i < phases.size(); i++) {
+            phaseByRow.put(readingOrder.get(i), phases.get(i));
+        }
+        return phaseByRow;
     }
 
     /**

@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import uk.ac.ebi.embl.gff3tools.TestUtils;
@@ -137,6 +138,18 @@ class CdsLayoutTest {
         @Test
         void noRowsGiveNoPhases() {
             assertEquals(List.of(), new CdsLayout(List.of()).phases(0));
+        }
+
+        @Test
+        void phaseByRowGivesEachRowItsPhaseInReadingOrder() {
+            // Given by ascending start, read from the highest start: 101..200 is 5'-most.
+            GFF3Feature lower = cds(1, 11, "-");
+            GFF3Feature higher = cds(101, 200, "-");
+
+            Map<GFF3Feature, Integer> phaseByRow = new CdsLayout(List.of(lower, higher)).phaseByRow(0);
+
+            assertEquals(0, phaseByRow.get(higher));
+            assertEquals(2, phaseByRow.get(lower));
         }
     }
 

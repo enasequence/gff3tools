@@ -532,12 +532,7 @@ public class GFF3AnnotationFactory {
         }
 
         // Rule: each later row's phase follows from the phase and length of the row before it.
-        CdsLayout cdsLayout = new CdsLayout(rows);
-        List<Integer> phasesInReadingOrder = cdsLayout.phases(Integer.parseInt(firstPhase));
-        Map<GFF3Feature, Integer> phaseByRow = new IdentityHashMap<>();
-        for (int i = 0; i < phasesInReadingOrder.size(); i++) {
-            phaseByRow.put(cdsLayout.readingOrder().get(i), phasesInReadingOrder.get(i));
-        }
+        Map<GFF3Feature, Integer> phaseByRow = new CdsLayout(rows).phaseByRow(Integer.parseInt(firstPhase));
         return rows.stream().map(row -> String.valueOf(phaseByRow.get(row))).toList();
     }
 
