@@ -182,7 +182,7 @@ public class GFF3AnnotationFactory {
         }
 
         List<Segment> segments = getSegments(ffFeature, layout);
-        List<String> phases = getRowPhases(ffFeature, segments, baseAttributes);
+        List<String> phases = getRowPhases(ffFeature, segments);
         for (int i = 0; i < segments.size(); i++) {
             Segment segment = segments.get(i);
             Map<String, List<String>> attributes = new LinkedHashMap<>(baseAttributes);
@@ -499,8 +499,7 @@ public class GFF3AnnotationFactory {
      * row before it, using the same {@link CdsLayout} that {@code CDS_PHASE_INCONSISTENT} checks with.
      * Other features, single-row CDS and a first phase outside 0..2 keep one value on every row.
      */
-    private List<String> getRowPhases(
-            Feature ffFeature, List<Segment> segments, Map<String, List<String>> baseAttributes) {
+    private List<String> getRowPhases(Feature ffFeature, List<Segment> segments) {
         String firstPhase = getPhase(ffFeature);
         if (!ffFeature.getName().equalsIgnoreCase("CDS")
                 || segments.size() < 2
@@ -510,6 +509,8 @@ public class GFF3AnnotationFactory {
 
         // GFF3Feature.phase is final, so the rows are laid out first with only what CdsLayout reads:
         // coordinates, strand and trans_splicing.
+        boolean transSpliced =
+                !ffFeature.getQualifiers(Qualifier.TRANS_SPLICING).isEmpty();
         List<GFF3Feature> rows = new ArrayList<>();
         for (Segment segment : segments) {
             GFF3Feature row = new GFF3Feature(
@@ -524,8 +525,8 @@ public class GFF3AnnotationFactory {
                     ".",
                     segment.strand(),
                     firstPhase);
-            if (baseAttributes.containsKey(GFF3Attributes.TRANS_SPLICING)) {
-                row.addAttributes(GFF3Attributes.TRANS_SPLICING, baseAttributes.get(GFF3Attributes.TRANS_SPLICING));
+            if (transSpliced) {
+                row.addAttribute(GFF3Attributes.TRANS_SPLICING, "true");
             }
             rows.add(row);
         }
