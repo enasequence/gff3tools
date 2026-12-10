@@ -15,6 +15,7 @@ FT   mRNA            133806..133969
 FT                   /gene="RHD"
 FT                   /number=1
 FT   CDS             133822..190207
+FT                   /codon_start=2
 FT                   /gene="RHD"
 FT                   /product="RhD protein"
 FT                   /protein_id="CAD29848.1"
