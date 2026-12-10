@@ -42,11 +42,7 @@ public final class CdsLayout {
 
     /** @param segments the rows of one CDS, in the order they were written */
     public CdsLayout(List<GFF3Feature> segments) {
-        List<GFF3Feature> ordered = new ArrayList<>(segments);
-        boolean transSpliced = ordered.stream().anyMatch(s -> s.hasAttribute(GFF3Attributes.TRANS_SPLICING));
-        if (!transSpliced) {
-            ordered.sort(Comparator.comparingLong(GFF3Feature::getStart));
-        }
+        List<GFF3Feature> ordered = concatenationOrder(segments);
 
         boolean mixedStrands =
                 ordered.stream().map(GFF3Feature::isComplement).distinct().count() > 1;
@@ -54,6 +50,21 @@ public final class CdsLayout {
             Collections.reverse(ordered);
         }
         this.readingOrder = List.copyOf(ordered);
+    }
+
+    /**
+     * The rows of one CDS in the order they are joined: by start, unless any row has
+     * {@code trans_splicing}, when the given order is kept. In virtual space this is also the order
+     * across the origin. The reading order is this order reversed for a CDS with every row on the
+     * minus strand.
+     */
+    public static List<GFF3Feature> concatenationOrder(List<GFF3Feature> rows) {
+        List<GFF3Feature> ordered = new ArrayList<>(rows);
+        boolean transSpliced = ordered.stream().anyMatch(s -> s.hasAttribute(GFF3Attributes.TRANS_SPLICING));
+        if (!transSpliced) {
+            ordered.sort(Comparator.comparingLong(GFF3Feature::getStart));
+        }
+        return ordered;
     }
 
     /** The segments in reading order, 5'-most first. */
