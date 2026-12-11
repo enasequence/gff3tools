@@ -188,6 +188,23 @@ public class ValidationEngine implements AutoCloseable {
         return parsingWarnings;
     }
 
+    /**
+     * Logs the warnings collected since the last call, then clears them. Call it after each
+     * annotation is handled and once more after the file is read, for the end-of-file rules.
+     *
+     * <p>Syntactic warnings were already logged when raised, so they appear twice.
+     *
+     * @return how many warnings were logged, for callers that report a total
+     */
+    public int logAndClearWarnings() {
+        int count = parsingWarnings.size();
+        for (ValidationException warning : parsingWarnings) {
+            LOG.warn("WARNING: %s".formatted(warning.getMessage()));
+        }
+        parsingWarnings.clear();
+        return count;
+    }
+
     public List<ValidationException> getCollectedErrors() {
         return collectedErrors;
     }
