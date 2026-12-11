@@ -53,10 +53,9 @@ public class FastaTranslationHeaderValidation {
             description = "Report ##FASTA records whose sequence has no annotation in the file",
             type = FILE)
     public void validateAnnotationKnown(GFF3FileSummary file, int line) throws ValidationException {
-        List<String> unclaimed = headersWhere(header -> {
-            String accession = TranslationKey.accessionOf(header);
-            return accession != null && !file.accessions().contains(accession);
-        });
+        // Unreadable headers are HEADER_INVALID's; the rest match as the ##FASTA writer does.
+        List<String> unclaimed = headersWhere(header ->
+                TranslationKey.accessionOf(header) != null && !TranslationKey.belongsToAny(header, file.accessions()));
         if (!unclaimed.isEmpty()) {
             throw new ValidationException(
                     WITHOUT_ANNOTATION,
