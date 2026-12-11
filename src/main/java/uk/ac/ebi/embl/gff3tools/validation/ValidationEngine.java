@@ -18,6 +18,7 @@ import uk.ac.ebi.embl.gff3tools.exception.AggregatedValidationException;
 import uk.ac.ebi.embl.gff3tools.exception.ValidationException;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Annotation;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Feature;
+import uk.ac.ebi.embl.gff3tools.gff3.GFF3FileSummary;
 import uk.ac.ebi.embl.gff3tools.metrics.MetricsCollector;
 import uk.ac.ebi.embl.gff3tools.sequence.SequenceLookup;
 import uk.ac.ebi.embl.gff3tools.validation.meta.*;
@@ -107,15 +108,23 @@ public class ValidationEngine implements AutoCloseable {
             if (ruleSeverity == RuleSeverity.OFF) continue;
 
             try {
-                if (target instanceof GFF3Feature && methodAnnotation.type() == ValidationType.FEATURE) {
-                    validator.method().invoke(validator.instance(), target, line);
-                } else if (target instanceof GFF3Annotation && methodAnnotation.type() == ValidationType.ANNOTATION) {
+                if (appliesTo(target, methodAnnotation.type())) {
                     validator.method().invoke(validator.instance(), target, line);
                 }
             } catch (Exception e) {
                 handleRuleException(e, ruleSeverity, methodAnnotation.rule());
             }
         }
+    }
+
+    /** Whether a method of this type runs on this target. */
+    private static boolean appliesTo(Object target, ValidationType type) {
+        return switch (type) {
+            case FEATURE -> target instanceof GFF3Feature;
+            case ANNOTATION -> target instanceof GFF3Annotation;
+            case FILE -> target instanceof GFF3FileSummary;
+            case SYNTACTIC -> false;
+        };
     }
 
     public void executeExits() {
@@ -145,9 +154,7 @@ public class ValidationEngine implements AutoCloseable {
             if (!fixEnabled) continue;
 
             try {
-                if (target instanceof GFF3Feature && methodAnnotation.type() == ValidationType.FEATURE) {
-                    validator.method().invoke(validator.instance(), target, line);
-                } else if (target instanceof GFF3Annotation && methodAnnotation.type() == ValidationType.ANNOTATION) {
+                if (appliesTo(target, methodAnnotation.type())) {
                     validator.method().invoke(validator.instance(), target, line);
                 }
             } catch (Exception e) {
@@ -179,6 +186,23 @@ public class ValidationEngine implements AutoCloseable {
 
     public List<ValidationException> getParsingWarnings() {
         return parsingWarnings;
+    }
+
+    /**
+     * Logs the warnings collected since the last call, then clears them. Call it after each
+     * annotation is handled and once more after the file is read, for the end-of-file rules.
+     *
+     * <p>Syntactic warnings were already logged when raised, so they appear twice.
+     *
+     * @return how many warnings were logged, for callers that report a total
+     */
+    public int logAndClearWarnings() {
+        int count = parsingWarnings.size();
+        for (ValidationException warning : parsingWarnings) {
+            LOG.warn("WARNING: %s".formatted(warning.getMessage()));
+        }
+        parsingWarnings.clear();
+        return count;
     }
 
     public List<ValidationException> getCollectedErrors() {

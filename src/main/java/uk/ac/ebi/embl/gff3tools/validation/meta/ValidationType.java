@@ -13,5 +13,7 @@ package uk.ac.ebi.embl.gff3tools.validation.meta;
 public enum ValidationType {
     FEATURE,
     ANNOTATION,
+    /** Runs once per file, after the last annotation, on a {@code GFF3FileSummary}. */
+    FILE,
     SYNTACTIC
 }

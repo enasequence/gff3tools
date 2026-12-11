@@ -23,7 +23,6 @@ import lombok.extern.slf4j.Slf4j;
 import picocli.CommandLine;
 import uk.ac.ebi.embl.gff3tools.Gff3ProviderFactory;
 import uk.ac.ebi.embl.gff3tools.exception.CLIException;
-import uk.ac.ebi.embl.gff3tools.exception.ValidationException;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Annotation;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3File;
 import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Header;
@@ -180,15 +179,10 @@ public class ValidationCommand extends AbstractCommand {
                         if (outputRequested && annotation != null) {
                             annotations.add(annotation);
                         }
-                        List<ValidationException> warnings = validationEngine.getParsingWarnings();
-                        if (warnings != null && !warnings.isEmpty()) {
-                            for (ValidationException e : warnings) {
-                                log.warn("WARNING: %s".formatted(e.getMessage()));
-                            }
-                            addToWarnCount(warnings.size());
-                            warnings.clear();
-                        }
+                        addToWarnCount(validationEngine.logAndClearWarnings());
                     });
+                    // End-of-file rules run after the last annotation was handled.
+                    addToWarnCount(validationEngine.logAndClearWarnings());
 
                     // Check for collected errors at end of processing
                     int errorCount = validationEngine.getCollectedErrors().size();

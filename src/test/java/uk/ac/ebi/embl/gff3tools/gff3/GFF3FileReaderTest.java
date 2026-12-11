@@ -33,7 +33,11 @@ import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Species;
 import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3FileReader;
 import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3TranslationReader;
 import uk.ac.ebi.embl.gff3tools.validation.*;
+import uk.ac.ebi.embl.gff3tools.validation.meta.Gff3Validation;
 import uk.ac.ebi.embl.gff3tools.validation.meta.RuleSeverity;
+import uk.ac.ebi.embl.gff3tools.validation.meta.Validation;
+import uk.ac.ebi.embl.gff3tools.validation.meta.ValidationMethod;
+import uk.ac.ebi.embl.gff3tools.validation.meta.ValidationType;
 import uk.ac.ebi.embl.gff3tools.validation.provider.TranslationState;
 
 public class GFF3FileReaderTest {
@@ -797,6 +801,58 @@ public class GFF3FileReaderTest {
 
         assertEquals(
                 "MKFGP", state.get(TranslationState.buildKey("seq1", "cds;1")).oldTranslation());
+    }
+
+    // ---tests for end-of-file (FILE) validations
+
+    @Test
+    void fileSummary_isValidatedOnceAfterTheLastAnnotationIsHandled(@TempDir Path tempDir) throws Exception {
+        Path gff3 = writeGff3(
+                tempDir,
+                "input.gff3",
+                "seq1\t.\tCDS\t1\t18\t.\t+\t0\tID=cds1\n" + "##sequence-region seq2 1 30\n"
+                        + "seq2\t.\tCDS\t1\t18\t.\t+\t0\tID=cds2\n",
+                ">seq1|cds1\nMKF\n");
+        FileEventRecorder recorder = new FileEventRecorder();
+
+        readAllThroughHandler(recorder, gff3);
+
+        // read() hands an annotation over only once the next one is read, so seq2 is validated
+        // before seq1 is handled. The file is validated after both are handled.
+        assertEquals(
+                List.of("validated seq1", "validated seq2", "handled seq1", "handled seq2", "file [seq1, seq2]"),
+                recorder.events);
+    }
+
+    /**
+     * Records annotation and file validations in the order the engine runs them. Nested, so the
+     * classpath scan never picks it up.
+     */
+    @Gff3Validation(name = "FILE_EVENT_RECORDER")
+    public static class FileEventRecorder implements Validation {
+        final List<String> events = new ArrayList<>();
+
+        @ValidationMethod(rule = "RECORD_ANNOTATION", type = ValidationType.ANNOTATION)
+        public void onAnnotation(GFF3Annotation annotation, int line) {
+            events.add("validated " + annotation.getAccession());
+        }
+
+        @ValidationMethod(rule = "RECORD_FILE", type = ValidationType.FILE)
+        public void onFile(GFF3FileSummary file, int line) {
+            events.add("file " + new TreeSet<>(file.accessions()));
+        }
+    }
+
+    /** Reads the whole file through {@code read()} with only the recorder registered. */
+    private static void readAllThroughHandler(FileEventRecorder recorder, Path gff3) throws Exception {
+        ValidationEngine engine = new ValidationEngineBuilder()
+                .disableAutodetectValidationsAndFixes()
+                .withValidator(recorder)
+                .build();
+        try (GFF3FileReader gff3Reader = new GFF3FileReader(engine, gff3)) {
+            gff3Reader.readHeader();
+            gff3Reader.read(annotation -> recorder.events.add("handled " + annotation.getAccession()));
+        }
     }
 
     private String getAttributeString(Map<String, List<String>> attributes) throws WriteException, IOException {
