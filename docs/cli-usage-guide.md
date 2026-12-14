@@ -47,6 +47,9 @@ $GFF3TOOLS conversion OZ026791.embl OZ026791.gff3
 $GFF3TOOLS conversion -f embl -t gff3 annotation.ff annotation.gff3
 ```
 
+Each CDS row gets its own phase (column 8): the 5'-most row takes `/phase`, else `/codon_start` − 1,
+and each later row follows from the lengths of the rows before it.
+
 ### GFF3 → EMBL
 
 ```bash
@@ -56,6 +59,9 @@ $GFF3TOOLS conversion OZ026791.gff3 OZ026791.embl
 A flat file location is either on the forward strand or `complement(...)`, so it cannot express the GFF3
 strands `.` (unstranded) and `?` (unknown). Both are written as forward strand and come back as `+`, so
 GFF3 → EMBL → GFF3 may not reproduce the original strand column.
+
+When a CDS has no `codon_start`, its reading frame is taken from the phase of its 5'-most row, and
+`/codon_start` is written from it.
 
 ### FASTA → GFF3
 
@@ -206,6 +212,10 @@ $GFF3TOOLS validation --sequence sequences.fasta annotation.gff3
 # Stop on the first error instead of collecting all errors
 $GFF3TOOLS validation --fail-fast annotation.gff3
 ```
+
+A CDS fails when a row's phase is not 0, 1 or 2, when the phase of its 5'-most row disagrees with
+`codon_start`, or when a later row's phase does not follow from the lengths of the rows before it
+([2612091438_cds_phase.md](2612091438_cds_phase.md)).
 
 ### Writing fixed output
 

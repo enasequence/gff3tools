@@ -28,6 +28,7 @@ import uk.ac.ebi.embl.gff3tools.validation.meta.InjectContext;
 import uk.ac.ebi.embl.gff3tools.validation.meta.RuleSeverity;
 import uk.ac.ebi.embl.gff3tools.validation.meta.Validation;
 import uk.ac.ebi.embl.gff3tools.validation.meta.ValidationMethod;
+import uk.ac.ebi.embl.gff3tools.validation.meta.ValidationPriority;
 
 /**
  * {@code GFF3Mapper} builds the flat file {@code join()} by appending same-ID segments in the order
@@ -62,7 +63,8 @@ public class JoinedLocationOrderValidation implements Validation {
             rule = RULE,
             description = "The segments making up a joined feature must appear in ascending coordinate order",
             type = ANNOTATION,
-            severity = RuleSeverity.ERROR)
+            severity = RuleSeverity.ERROR,
+            priority = ValidationPriority.HIGH)
     public void validateJoinedLocationOrder(GFF3Annotation annotation, int line) throws ValidationException {
         List<String> violations = new ArrayList<>();
 

@@ -14,8 +14,6 @@ import static uk.ac.ebi.embl.gff3tools.gff3.GFF3Attributes.TRANSL_EXCEPT;
 import static uk.ac.ebi.embl.gff3tools.validation.meta.ValidationType.ANNOTATION;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -30,6 +28,7 @@ import uk.ac.ebi.embl.gff3tools.gff3.GFF3Attributes;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Feature;
 import uk.ac.ebi.embl.gff3tools.translation.TranslationException;
 import uk.ac.ebi.embl.gff3tools.translation.except.TranslExceptAttribute;
+import uk.ac.ebi.embl.gff3tools.utils.CdsLayout;
 import uk.ac.ebi.embl.gff3tools.utils.OntologyClient;
 import uk.ac.ebi.embl.gff3tools.utils.OntologyTerm;
 import uk.ac.ebi.embl.gff3tools.utils.ValidationUtils;
@@ -74,9 +73,9 @@ public class TranslExceptCodonValidation implements Validation {
     private static final String READING_FRAME_MESSAGE =
             "A transl_except must name a codon in the CDS's reading frame:%s";
     private static final String OUT_OF_FRAME_VIOLATION =
-            "\nCDS \"%s\" at %s: \"%s\" starts %d base%s into a codon on strand \"%s\" (codon_start=%d)";
+            "\nCDS \"%s\" at %s: \"%s\" starts %d base%s into a codon on strand \"%s\" (%s)";
     private static final String BEFORE_FIRST_CODON_VIOLATION =
-            "\nCDS \"%s\" at %s: \"%s\" starts before the first full codon (codon_start=%d)";
+            "\nCDS \"%s\" at %s: \"%s\" starts before the first full codon (%s)";
     private static final String INVALID_CODON_START_MESSAGE =
             "codon_start must be 1, 2 or 3 to place a transl_except in the reading frame:"
                     + "\nCDS \"%s\" at %s has codon_start \"%s\"";
@@ -238,7 +237,8 @@ public class TranslExceptCodonValidation implements Validation {
 
         long first = span.get().first();
         if (first < codonStart) {
-            return Optional.of(BEFORE_FIRST_CODON_VIOLATION.formatted(cds.id(), cds.location(), text, codonStart));
+            return Optional.of(
+                    BEFORE_FIRST_CODON_VIOLATION.formatted(cds.id(), cds.location(), text, frameOf(cds, codonStart)));
         }
         long intoCodon = (first - codonStart) % 3;
         if (intoCodon == 0) {
@@ -251,7 +251,20 @@ public class TranslExceptCodonValidation implements Validation {
                 intoCodon,
                 intoCodon == 1 ? "" : "s",
                 span.get().strand(),
-                codonStart));
+                frameOf(cds, codonStart)));
+    }
+
+    /**
+     * The reading frame as the message shows it: {@code codon_start}, and the phase of the CDS's
+     * 5'-most row where it is 0, 1 or 2. A codon_start derived from the phase is then shown next to
+     * the phase the submitter wrote; when both were written they agree, or CDS_PHASE_CODON_START_MISMATCH
+     * reports them.
+     */
+    private String frameOf(TranslExceptCds cds, int codonStart) {
+        String phase = cds.layout().readingOrder().get(0).getPhase();
+        return Set.of("0", "1", "2").contains(phase)
+                ? "codon_start=%d, phase %s".formatted(codonStart, phase)
+                : "codon_start=%d".formatted(codonStart);
     }
 
     /**
@@ -352,82 +365,5 @@ public class TranslExceptCodonValidation implements Validation {
         String location() {
             return ValidationUtils.getGroupLocationString(segments);
         }
-    }
-
-    /**
-     * The segments of one CDS in the order they are translated, so that a position on the sequence can
-     * be found again in the spliced coding sequence.
-     *
-     * <p>The order is the one {@link uk.ac.ebi.embl.gff3tools.validation.fix.TranslationFix} builds: by
-     * start position unless the CDS is trans-spliced, in which case the rows keep the order they were
-     * written in. Each segment is read from its 5' end, so a CDS whose segments are all on the minus
-     * strand is read from its last segment backwards, while a join on mixed strands reads each segment
-     * in its own direction.
-     *
-     * <p>Positions are compared with segment coordinates as plain numbers: on a circular sequence both
-     * are in the feature's own numbering, virtual coordinates past the end included.
-     */
-    private static final class CdsLayout {
-
-        private final List<GFF3Feature> readingOrder;
-
-        CdsLayout(List<GFF3Feature> segments) {
-            List<GFF3Feature> ordered = new ArrayList<>(segments);
-            boolean transSpliced = ordered.stream().anyMatch(s -> s.hasAttribute(GFF3Attributes.TRANS_SPLICING));
-            if (!transSpliced) {
-                ordered.sort(Comparator.comparingLong(GFF3Feature::getStart));
-            }
-
-            boolean mixedStrands =
-                    ordered.stream().map(GFF3Feature::isComplement).distinct().count() > 1;
-            if (!mixedStrands && !ordered.isEmpty() && ordered.get(0).isComplement()) {
-                Collections.reverse(ordered);
-            }
-            this.readingOrder = List.copyOf(ordered);
-        }
-
-        /** The length of the spliced coding sequence. */
-        long length() {
-            return readingOrder.stream().mapToLong(GFF3Feature::getLength).sum();
-        }
-
-        /**
-         * Where the bases {@code start..end} sit in the spliced coding sequence, counted from 1 at its
-         * 5' end. Empty where no single segment holds them all, which {@code TRANSL_EXCEPT_LOCATION}
-         * reports. Where segments overlap, as with ribosomal slippage, the first segment in reading
-         * order that holds them is taken.
-         */
-        Optional<Span> locate(long start, long end) {
-            long preceding = 0;
-            for (GFF3Feature segment : readingOrder) {
-                if (start >= segment.getStart() && end <= segment.getEnd()) {
-                    return Optional.of(
-                            segment.isComplement()
-                                    ? new Span(
-                                            preceding + segment.getEnd() - end + 1,
-                                            preceding + segment.getEnd() - start + 1,
-                                            segment.getStrand())
-                                    : new Span(
-                                            preceding + start - segment.getStart() + 1,
-                                            preceding + end - segment.getStart() + 1,
-                                            segment.getStrand()));
-                }
-                preceding += segment.getLength();
-            }
-            return Optional.empty();
-        }
-
-        /** The sequence position of the CDS's 3'-most base. */
-        long threePrimeEnd() {
-            GFF3Feature last = readingOrder.get(readingOrder.size() - 1);
-            return last.isComplement() ? last.getStart() : last.getEnd();
-        }
-
-        /**
-         * Positions in the spliced coding sequence: {@code first} is the 5'-most base, {@code last} the
-         * 3'-most. {@code strand} is that of the segment holding them, which on a mixed-strand join can
-         * differ from the CDS's other segments.
-         */
-        record Span(long first, long last, String strand) {}
     }
 }
