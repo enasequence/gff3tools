@@ -832,7 +832,6 @@ public class ValidationCommandTest {
                 "their proteins are written after a ##FASTA line: " + content);
     }
 
-
     // ---tests for warnings from end-of-file validations
 
     @Test
