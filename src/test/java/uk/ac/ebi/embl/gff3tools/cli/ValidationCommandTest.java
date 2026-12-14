@@ -784,4 +784,42 @@ public class ValidationCommandTest {
             assertFalse(Files.exists(outputFile), rules + ": no output is written for a failed read");
         }
     }
+
+    // ---tests for GFF3_FASTA_DIRECTIVE_MISSING validation
+
+    @Test
+    void validation_fastaWithoutDirective_failsOrWarnsAndKeepsTheCds() throws Exception {
+        Path gff3 = tempDir.resolve("input.gff3");
+        Files.writeString(
+                gff3,
+                """
+                ##gff-version 3
+                ##sequence-region seq1 1 100
+                seq1\t.\tCDS\t1\t93\t.\t+\t0\tID=cds1
+                >seq1|cds1
+                MKFGP
+                """);
+        Path outputFile = tempDir.resolve("output.gff3");
+
+        assertEquals(
+                20,
+                executeValidation("validation", gff3.toString(), outputFile.toString()),
+                "a missing ##FASTA line fails validation");
+        assertFalse(Files.exists(outputFile), "no output is written for a failed validation");
+
+        assertEquals(
+                0,
+                executeValidation(
+                        "validation",
+                        "--rules",
+                        "GFF3_FASTA_DIRECTIVE_MISSING:WARN",
+                        gff3.toString(),
+                        outputFile.toString()),
+                "at WARN the file passes");
+        String content = Files.readString(outputFile);
+        assertTrue(content.contains("seq1\t.\tCDS\t1\t93"), "the CDS is not dropped: " + content);
+        assertTrue(
+                content.contains("##FASTA\n>seq1|cds1\nMKFGP"),
+                "its protein is written after a ##FASTA line: " + content);
+    }
 }
