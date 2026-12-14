@@ -793,9 +793,13 @@ public class ValidationCommandTest {
                 """
                 ##gff-version 3
                 ##sequence-region seq1 1 100
+                ##sequence-region seq2 1 100
                 seq1\t.\tCDS\t1\t93\t.\t+\t0\tID=cds1
+                seq2\t.\tCDS\t1\t93\t.\t+\t0\tID=cds2
                 >seq1|cds1
                 MKFGP
+                >seq2|cds2
+                MSEQ
                 """);
         Path outputFile = tempDir.resolve("output.gff3");
 
@@ -815,9 +819,16 @@ public class ValidationCommandTest {
                         outputFile.toString()),
                 "at WARN the file passes");
         String content = Files.readString(outputFile);
-        assertTrue(content.contains("seq1\t.\tCDS\t1\t93"), "the CDS is not dropped: " + content);
+        // seq2 is the annotation still being read when the first '>' line is reached.
+        assertEquals(
+                List.of("seq1", "seq2"),
+                content.lines()
+                        .filter(line -> line.contains("\tCDS\t"))
+                        .map(line -> line.split("\t")[0])
+                        .toList(),
+                "both annotations are read, the last one too: " + content);
         assertTrue(
-                content.contains("##FASTA\n>seq1|cds1\nMKFGP"),
-                "its protein is written after a ##FASTA line: " + content);
+                content.contains("##FASTA\n>seq1|cds1\nMKFGP\n>seq2|cds2\nMSEQ"),
+                "their proteins are written after a ##FASTA line: " + content);
     }
 }
