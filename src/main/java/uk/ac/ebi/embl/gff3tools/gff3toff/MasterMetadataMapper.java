@@ -26,6 +26,7 @@ import uk.ac.ebi.embl.gff3tools.metadata.CrossReference;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadata;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadataProvider;
 import uk.ac.ebi.embl.gff3tools.metadata.ReferenceData;
+import uk.ac.ebi.embl.gff3tools.metadata.SourceQualifierData;
 import uk.ac.ebi.ena.taxonomy.taxon.Taxon;
 import uk.ac.ebi.ena.taxonomy.taxon.TaxonFactory;
 
@@ -49,19 +50,19 @@ final class MasterMetadataMapper {
      * Applies MasterMetadata to the EMBL entry, sequence, and source feature.
      * Gracefully skips if no metadata provider is available or no metadata is found for the seqId.
      */
-    void apply(GFF3SequenceRegion sequenceRegion, Entry entry, Sequence sequence, SourceFeature sourceFt) {
+    List<Reference> apply(GFF3SequenceRegion sequenceRegion, Entry entry, Sequence sequence, SourceFeature sourceFt) {
         if (metadataProvider == null) {
-            return;
+            return List.of();
         }
         if (sequenceRegion == null) {
-            return;
+            return List.of();
         }
 
         String seqId = sequenceRegion.accessionId();
         Optional<MasterMetadata> opt = metadataProvider.getMetadata(seqId);
         if (opt.isEmpty()) {
             LOGGER.debug("No master metadata found for seqId '{}'; skipping metadata mapping", seqId);
-            return;
+            return List.of();
         }
 
         MasterMetadata m = opt.get();
@@ -75,9 +76,11 @@ final class MasterMetadataMapper {
 
         mapEntryFields(m, sequenceRegion, entry, sequence, sourceFt, isWgsContig);
         mapTaxonomy(m, sourceFt, isWgsContig);
-        mapReferencesAndCrossReferences(m, entry, isWgsContig, contigLength);
         mapDatesAndLength(m, sequenceRegion, entry, isWgsContig, contigLength);
+        // Use the same selected length as the ID line, not the raw region length.
+        List<Reference> references = mapReferencesAndCrossReferences(m, entry, isWgsContig, entry.getIdLineSequenceLength());
         mapSampleAndSearchFields(m, entry, sourceFt, isWgsContig);
+        return references;
     }
 
     private void mapEntryFields(
@@ -188,9 +191,9 @@ final class MasterMetadataMapper {
         }
 
         // Common name: source feature /note with prefix.
-        // WGS contig source features omit the common-name note in the reference output
-        // (the common name is implied by /organism + /db_xref). Suppress it to match.
-        if (m.getCommonName() != null && !isWgsContig) {
+        if (m.getCommonName() != null
+                && sourceFt.getQualifiers("note").stream()
+                        .noneMatch(q -> Objects.equals(q.getValue(), "common name: " + m.getCommonName()))) {
             sourceFt.addQualifier("note", "common name: " + m.getCommonName());
         }
 
@@ -228,20 +231,19 @@ final class MasterMetadataMapper {
         }
     }
 
-    private void mapReferencesAndCrossReferences(
+    private List<Reference> mapReferencesAndCrossReferences(
             MasterMetadata m, Entry entry, boolean isWgsContig, long contigLength) {
         // Project: PR line
         if (m.getProject() != null) {
             entry.addProjectAccession(new Text(m.getProject()));
         }
 
-        // References: RF lines. For WGS contigs the EMBL flatfile carries a per-contig
-        // RP line (`RP   1-<length>`) on each submission reference; pass the contig
-        // length through so mapReference can attach it.
-        Long contigRpLength = (isWgsContig && contigLength > 0) ? contigLength : null;
+        // All master references span the output entry when its length is known.
+        Long contigRpLength = contigLength > 0 ? contigLength : null;
+        List<Reference> references = new ArrayList<>();
         if (m.getReferences() != null) {
             for (ReferenceData refData : m.getReferences()) {
-                mapReference(refData, entry, contigRpLength);
+                references.add(mapReference(refData, entry, contigRpLength));
             }
         }
 
@@ -274,6 +276,7 @@ final class MasterMetadataMapper {
                 }
             }
         }
+        return references;
     }
 
     /** Xrefs that differ only by secondary accession are kept: the secondary is data. */
@@ -361,7 +364,37 @@ final class MasterMetadataMapper {
         }
 
         // Search fields: source feature qualifiers (geo_loc_name, collection_date, isolate, etc.)
-        if (m.getSearchFields() != null) {
+        if (m.isEmblSource() && m.getSourceQualifiers() != null) {
+            for (SourceQualifierData qualifier : m.getSourceQualifiers()) {
+                String name = qualifier.name();
+                String value = qualifier.value();
+                if ("organism".equals(name) || "mol_type".equals(name)
+                        || ("db_xref".equals(name) && value != null && value.startsWith("taxon:"))) {
+                    continue;
+                }
+                if ("db_xref".equals(name) && value != null && value.indexOf(':') > 0) {
+                    int separator = value.indexOf(':');
+                    XRef xref = new XRef(value.substring(0, separator), value.substring(separator + 1));
+                    if (!sourceFt.getXRefs().contains(xref)
+                            && sourceFt.getQualifiers("db_xref").stream()
+                                    .noneMatch(q -> Objects.equals(value, q.getValue()))) {
+                        sourceFt.addXRef(xref);
+                    }
+                    continue;
+                }
+                boolean exists = sourceFt.getQualifiers(name).stream()
+                        .anyMatch(q -> Objects.equals(value, q.getValue())
+                                || ("organelle".equals(name) && value != null
+                                        && value.equalsIgnoreCase(q.getValue())));
+                if (!exists) {
+                    if (value == null) {
+                        sourceFt.addQualifier(qualifierFactory.createQualifier(name));
+                    } else {
+                        sourceFt.addQualifier(name, value);
+                    }
+                }
+            }
+        } else if (m.getSearchFields() != null) {
             mapSearchFields(m.getSearchFields(), sourceFt, isWgsContig);
         }
     }
@@ -371,7 +404,7 @@ final class MasterMetadataMapper {
      * the entry. When {@code contigRpLength} is non-null the Reference is given an RP range
      * of 1..contigRpLength.
      */
-    private void mapReference(ReferenceData refData, Entry entry, Long contigRpLength) {
+    private Reference mapReference(ReferenceData refData, Entry entry, Long contigRpLength) {
         Reference reference = ReferenceMapper.map(refData);
 
         if (contigRpLength != null && contigRpLength > 0) {
@@ -381,6 +414,27 @@ final class MasterMetadataMapper {
         }
 
         entry.addReference(reference);
+        return reference;
+    }
+
+    /** Align only references created from the master with the length the ID writer will emit. */
+    void finalizeReferenceRanges(Entry entry, List<Reference> references) {
+        Sequence sequence = entry.getSequence();
+        if (sequence == null) {
+            return;
+        }
+        long length = sequence.getLength();
+        if (length == 0 && (entry.isMaster() || "SET".equals(entry.getDataClass()) || entry.isAnnotationOnlyCON())) {
+            length = entry.getIdLineSequenceLength();
+        }
+        if (length <= 0) {
+            return;
+        }
+        for (Reference reference : references) {
+            Order<LocalRange> locations = new Order<>();
+            locations.addLocation(locationFactory.createLocalRange(1L, length));
+            reference.setLocations(locations);
+        }
     }
 
     /**
@@ -477,19 +531,7 @@ final class MasterMetadataMapper {
             "linkage_group",
             "organelle");
 
-    /**
-     * SearchFields keys that are SET-level metadata: they describe the assembly project
-     * but not the individual WGS contig. Reference WGS flatfiles omit these from the
-     * per-contig source feature, so we suppress them when emitting a WGS contig entry.
-     */
-    private static final Set<String> WGS_CONTIG_SEARCH_FIELDS_SKIP = Set.of("geo_loc_name", "collection_date");
-
-    /**
-     * Maps searchFields entries to source feature qualifiers.
-     * Keys that are already handled elsewhere (organism, topology, etc.) are skipped.
-     * For WGS contig entries, additional SET-level keys are suppressed so the source
-     * feature matches the reference WGS contig flatfile.
-     */
+    /** Maps searchFields entries to source feature qualifiers. */
     private void mapSearchFields(Map<String, String> searchFields, SourceFeature sourceFt, boolean isWgsContig) {
         for (Map.Entry<String, String> field : searchFields.entrySet()) {
             String key = field.getKey();
@@ -497,15 +539,15 @@ final class MasterMetadataMapper {
             if (value == null || value.isBlank() || SEARCH_FIELDS_SKIP.contains(key)) {
                 continue;
             }
-            if (isWgsContig && WGS_CONTIG_SEARCH_FIELDS_SKIP.contains(key)) {
-                continue;
-            }
             // Taxon db_xref is emitted from the dedicated taxon path; skip duplicates here
             // while preserving legitimate non-taxon db_xref values.
             if ("db_xref".equals(key) && value.startsWith("taxon:")) {
                 continue;
             }
-            sourceFt.addQualifier(key, value);
+            if (sourceFt.getQualifiers(key).stream().noneMatch(q -> Objects.equals(value, q.getValue()))
+                    && !("db_xref".equals(key) && SourceQualifierMapper.hasXRef(sourceFt, value))) {
+                sourceFt.addQualifier(key, value);
+            }
         }
         // /environmental_sample is a valueless qualifier implied by metagenome_source
         String metagenomeSource = searchFields.get("metagenome_source");

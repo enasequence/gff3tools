@@ -118,7 +118,8 @@ final class SourceQualifierMapper {
                     }
                 } else if ("organelle".equals(qualifierName)) {
                     mapChromosomeLocation(value, source);
-                } else if (source.getQualifiers(qualifierName).stream()
+                } else if (!("db_xref".equals(qualifierName) && hasXRef(source, value))
+                        && source.getQualifiers(qualifierName).stream()
                         .noneMatch(q -> Objects.equals(q.getValue(), value))) {
                     source.addQualifier(qualifierFactory.createQualifier(qualifierName, value));
                     if ("mol_type".equals(qualifierName)) {
@@ -136,6 +137,12 @@ final class SourceQualifierMapper {
                 }
             }
         }
+    }
+
+    static boolean hasXRef(SourceFeature source, String value) {
+        return source.getXRefs().stream().anyMatch(x ->
+                Objects.equals(value, x.getDatabase() + ":" + x.getPrimaryAccession())
+                        && (x.getSecondaryAccession() == null || x.getSecondaryAccession().isEmpty()));
     }
 
     boolean hasChromosomeQualifier(SourceFeature sourceFt) {

@@ -224,6 +224,22 @@ class MasterPublicationsContractTest {
     }
 
     @Test
+    void extractedMixedCaseOrganelleMapsWithoutDuplicate() {
+        Entry master = new Entry();
+        var source = new uk.ac.ebi.embl.api.entry.feature.FeatureFactory().createSourceFeature();
+        source.addQualifier("organelle", "Mitochondrion");
+        master.addFeature(source);
+        var provider = new MasterMetadataProvider();
+        provider.addSource(new uk.ac.ebi.embl.gff3tools.metadata.EmblEntryMetadataSource(master));
+        var mapped = new uk.ac.ebi.embl.api.entry.feature.FeatureFactory().createSourceFeature();
+        new MasterMetadataMapper(provider, new SourceQualifierMapper()).apply(
+                new GFF3SequenceRegion("seq1", Optional.empty(), 1, 100), new Entry(),
+                new uk.ac.ebi.embl.api.entry.sequence.SequenceFactory().createSequence(), mapped);
+        assertEquals(java.util.List.of("mitochondrion"), mapped.getQualifiers("organelle")
+                .stream().map(q -> q.getValue()).toList());
+    }
+
+    @Test
     void extractedSourceQualifiersReachMappedEntry() {
         Entry master = new Entry();
         var source = new uk.ac.ebi.embl.api.entry.feature.FeatureFactory().createSourceFeature();

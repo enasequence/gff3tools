@@ -94,7 +94,7 @@ public class GFF3Mapper {
         SourceFeature sourceFeature = initializeEntry(sequenceRegion);
         Sequence sequence = entry.getSequence();
 
-        masterMetadataMapper.apply(sequenceRegion, entry, sequence, sourceFeature);
+        var masterReferences = masterMetadataMapper.apply(sequenceRegion, entry, sequence, sourceFeature);
         applyFastaHeader(sequenceRegion, sequence, sourceFeature);
         applyTopology(sequenceRegion, sequence);
         circularSequenceLength = sequenceRegion != null && sequence.getTopology() == Sequence.Topology.CIRCULAR
@@ -105,6 +105,7 @@ public class GFF3Mapper {
 
         // Load sequence data after feature mapping to minimise time it spends in memory.
         applySequenceData(sequenceRegion, sequence);
+        masterMetadataMapper.finalizeReferenceRanges(entry, masterReferences);
 
         return entry;
     }

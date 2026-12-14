@@ -62,22 +62,33 @@ accession are intentionally kept as separate DR lines. A BioSample derived from
 
 ## Source qualifiers
 
-- `/mol_type`: the ID-line molecule type is used. The `/mol_type` qualifier is used
-  only as a fallback, and only when exactly one is present.
-- `/chromosome`, `/plasmid`, `/segment`, `/linkage_group`: mapped only when exactly one
-  qualifier of exactly one of these types is present. If the value is ambiguous (repeated,
-  or more than one type), it is **dropped entirely**, not first-value-kept.
-- `/organelle`: mapped only when exactly one is present; repeated values are dropped
-  entirely. Values outside the supported controlled vocabulary cannot be emitted.
-- `/organism`, `/db_xref="taxon:..."`: handled by the dedicated taxonomy path.
-- All other qualifiers go into scalar search fields, which lose data:
-  - a repeated qualifier keeps only its first valued occurrence (for example, only one
-    non-taxon `/db_xref`);
-  - valueless (flag) qualifiers are dropped;
-  - `/country` is never emitted, and for WGS contig mapping `/geo_loc_name` and
-    `/collection_date` are suppressed too.
+Source qualifier occurrences retained by the parser are kept separately from scalar JSON
+search fields. The inspected sequencetools FeatureReader discards non-taxon `db_xref`
+qualifiers during parsing; they cannot be recovered or propagated by this extractor.
+This is a pre-existing parser limitation, outside TTENA-14 parity scope. Taxon
+`db_xref` is handled as a taxon ID. See
+[the probe](probes/embl-nontaxon-xref-20261214.md) for evidence. Mapping emits distinct name/value pairs once, including valueless flags.
+Organism and taxon use the dedicated taxonomy path; the ID molecule type takes
+precedence over the source qualifier. Chromosome and organelle occurrences are retained
+even when the scalar representation is ambiguous.
 
-## Not extracted
+## References
 
-Rich EMBL references (`RN`/`RA`/`RT`/`RL`/`RX`/`RP`, including submission blocks) are not
-reconstructed. Doing that needs a lossless reverse mapping onto the reference contract.
+References are extracted via the typed reference mapper. Malformed references without a
+publication are skipped; the mapper's supported identifier and location restrictions
+remain. For EMBL and JSON masters, `MasterMetadataMapper` substitutes a full-entry
+RP when the output length is positive. For a non-positive length it does not substitute a range. The two-entry EMBL
+tests assert 1–500 and 1–600 output in both mapping orders. The reverse-order test
+removes a location from the second entry's existing collection and verifies that the first
+entry and the metadata reference snapshot remain unchanged.
+
+### Reference rendering coverage and approved thesis difference
+
+Rendered round-trip tests exercise the real submission, article and patent fixtures.
+The thesis fixture renders with a double final period before mapping and a single final
+period after mapping; the user approved the single period, and the test pins that difference.
+This approval does not establish byte-for-byte equivalence.
+
+The source-qualifier extraction test injects non-taxon xrefs into an in-memory Entry; it
+does not prove that EMBL parsing preserves them. The parser loss described above is a
+pre-existing limitation outside TTENA-14 parity scope.
