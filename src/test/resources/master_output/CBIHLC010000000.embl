@@ -1,0 +1,22 @@
+ID   CBIHLC010000000; SV 01; linear; genomic DNA; SET; INV; 60 SQ.
+XX
+AC   CBIHLC010000000;
+XX
+DT   13-AUG-2025 (Rel. 144, Created)
+DT   21-OCT-2025 (Rel. 144, Last updated, Version 2)
+XX
+DE   Acleris effractana genome assembly
+XX
+OS   Acleris effractana
+OC   Eukaryota; Metazoa.
+XX
+FH   Key             Location/Qualifiers
+FH
+FT   source          1
+FT                   /organism="Acleris effractana"
+FT                   /mol_type="genomic DNA"
+FT                   /db_xref="taxon:2566210"
+XX
+WGS  CBIHLC010000001-CBIHLC010000060
+XX
+//

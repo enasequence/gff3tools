@@ -12,11 +12,20 @@ package uk.ac.ebi.embl.gff3tools.fftogff3;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import uk.ac.ebi.embl.api.entry.Entry;
 import uk.ac.ebi.embl.flatfile.reader.ReaderOptions;
 import uk.ac.ebi.embl.flatfile.reader.embl.EmblEntryReader;
 import uk.ac.ebi.embl.gff3tools.Converter;
 import uk.ac.ebi.embl.gff3tools.exception.*;
 import uk.ac.ebi.embl.gff3tools.gff3.*;
+import uk.ac.ebi.embl.gff3tools.metadata.MasterEntryJsonWriter;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadata;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadataProvider;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationContext;
@@ -24,10 +33,36 @@ import uk.ac.ebi.embl.gff3tools.validation.ValidationEngine;
 
 public class FFToGff3Converter implements Converter {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(FFToGff3Converter.class);
+
     private final ValidationEngine validationEngine;
+    private final Path masterOutputPath;
+    private final Consumer<MasterMetadata> masterSink;
 
     public FFToGff3Converter(ValidationEngine validationEngine) {
+        this(validationEngine, (Path) null);
+    }
+
+    /**
+     * @param masterOutputPath when not null, a master-entry JSON describing the (first) flat file
+     *     entry is written there as a by-product, once the conversion has completed without errors
+     */
+    public FFToGff3Converter(ValidationEngine validationEngine, Path masterOutputPath) {
         this.validationEngine = validationEngine;
+        this.masterOutputPath = masterOutputPath;
+        this.masterSink = null;
+    }
+
+    /**
+     * As {@link #FFToGff3Converter(ValidationEngine, Path)}, but the master record is handed to
+     * {@code masterSink} instead of being written, so the caller can persist it once its own output
+     * is safely in place. The sink is called only after the conversion completed without errors;
+     * an input with no entry fails with a {@link ReadException} as it does when writing.
+     */
+    public FFToGff3Converter(ValidationEngine validationEngine, Consumer<MasterMetadata> masterSink) {
+        this.validationEngine = validationEngine;
+        this.masterOutputPath = null;
+        this.masterSink = masterSink;
     }
 
     public void convert(BufferedReader reader, BufferedWriter writer)
@@ -37,11 +72,50 @@ public class FFToGff3Converter implements Converter {
                 new EmblEntryReader(reader, EmblEntryReader.Format.EMBL_FORMAT, "embl_reader", getReaderOptions());
 
         GFF3FileFactory fftogff3 = new GFF3FileFactory(validationEngine);
-        GFF3File file = fftogff3.from(entryReader, resolveMasterMetadata());
+        AtomicReference<MasterMetadata> firstEntryMaster = new AtomicReference<>();
+        GFF3File file = fftogff3.from(entryReader, resolveMasterMetadata(), firstEntryObserver(firstEntryMaster));
         file.writeGFF3String(writer);
 
         // Check for collected errors at end of processing
         validationEngine.throwIfErrorsCollected();
+
+        writeMasterEntry(firstEntryMaster.get());
+    }
+
+    /**
+     * Observer that builds the master record from the first entry only (a master describes one
+     * record). It runs before conversion, which may modify the entry.
+     */
+    private Consumer<Entry> firstEntryObserver(AtomicReference<MasterMetadata> firstEntryMaster) {
+        if (masterOutputPath == null && masterSink == null) {
+            return entry -> {};
+        }
+        AtomicBoolean warned = new AtomicBoolean();
+        return entry -> {
+            if (firstEntryMaster.get() == null) {
+                firstEntryMaster.set(MasterEntryJsonWriter.fromEntry(entry));
+            } else if (warned.compareAndSet(false, true)) {
+                LOGGER.warn("Input has more than one entry; the master entry JSON describes only the first");
+            }
+        };
+    }
+
+    private void writeMasterEntry(MasterMetadata master) throws ReadException, WriteException {
+        if (masterOutputPath == null && masterSink == null) {
+            return;
+        }
+        if (master == null) {
+            throw new ReadException("No entry found in the input; cannot write the master entry");
+        }
+        if (masterSink != null) {
+            masterSink.accept(master);
+            return;
+        }
+        try {
+            MasterEntryJsonWriter.write(master, masterOutputPath);
+        } catch (IOException e) {
+            throw new WriteException(e);
+        }
     }
 
     private MasterMetadata resolveMasterMetadata() {
