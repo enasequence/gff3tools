@@ -785,8 +785,6 @@ public class ValidationCommandTest {
         }
     }
 
-    // ---tests for GFF3_FASTA_DIRECTIVE_MISSING validation
-
     @Test
     void validation_fastaWithoutDirective_failsOrWarnsAndKeepsTheCds() throws Exception {
         Path gff3 = tempDir.resolve("input.gff3");
