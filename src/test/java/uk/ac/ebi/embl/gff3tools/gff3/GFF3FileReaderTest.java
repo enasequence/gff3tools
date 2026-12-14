@@ -34,7 +34,7 @@ import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3FileReader;
 import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3TranslationReader;
 import uk.ac.ebi.embl.gff3tools.validation.*;
 import uk.ac.ebi.embl.gff3tools.validation.meta.Gff3Validation;
-import uk.ac.ebi.embl.gff3tools.validation.meta.RuleSeverity;
+import uk.ac.ebi.embl.gff3tools.validation.meta.*;
 import uk.ac.ebi.embl.gff3tools.validation.meta.Validation;
 import uk.ac.ebi.embl.gff3tools.validation.meta.ValidationMethod;
 import uk.ac.ebi.embl.gff3tools.validation.meta.ValidationType;
@@ -803,6 +803,126 @@ public class GFF3FileReaderTest {
                 "MKFGP", state.get(TranslationState.buildKey("seq1", "cds;1")).oldTranslation());
     }
 
+    // ---tests for reading the translation section: GFF3_FASTA_DIRECTIVE_MISSING validation
+
+    @Test
+    void fastaRecordsWithoutDirective_reportedOnTheFirstHeaderLine(@TempDir Path tempDir) throws Exception {
+        Path gff3 = tempDir.resolve("input.gff3");
+        Files.writeString(
+                gff3,
+                "##gff-version 3\n"
+                        + "##sequence-region seq1 1 30\n"
+                        + "seq1\t.\tCDS\t1\t18\t.\t+\t0\tID=cds1\n"
+                        + ">seq1|cds1\n"
+                        + "MKFGP\n");
+
+        FastaDirectiveMissingException e = Assertions.assertThrows(
+                FastaDirectiveMissingException.class, () -> readAnnotations(getValidationEngineFailFast(), gff3));
+
+        assertEquals(4, e.getLine());
+    }
+
+    @Test
+    void fastaRecordsWithoutDirective_everyAnnotationIsStillRead(@TempDir Path tempDir) throws Exception {
+        Path gff3 = tempDir.resolve("input.gff3");
+        Files.writeString(
+                gff3,
+                "##gff-version 3\n"
+                        + "##sequence-region seq1 1 30\n"
+                        + "##sequence-region seq2 1 30\n"
+                        + "seq1\t.\tCDS\t1\t18\t.\t+\t0\tID=cds1\n"
+                        + ">seq1|cds1\n"
+                        + "MKFGP\n");
+        ValidationEngine engine = getValidationEngine();
+
+        List<GFF3Annotation> annotations = readAnnotations(engine, gff3);
+
+        // The annotation in progress and the featureless region are not dropped at the first '>'.
+        assertEquals(
+                List.of("seq1:1", "seq2:0"),
+                annotations.stream()
+                        .map(a -> a.getAccession() + ":" + a.getFeatures().size())
+                        .toList());
+        assertEquals(
+                "MKFGP",
+                engine.getContext()
+                        .get(TranslationState.class)
+                        .get(TranslationState.buildKey("seq1", "cds1"))
+                        .oldTranslation());
+        assertEquals(1, errorsOf(engine, "GFF3_FASTA_DIRECTIVE_MISSING").size());
+    }
+
+    @Test
+    void fastaRecordsWithoutDirective_afterBlankCrlfLines_reportedOnTheHeaderLine(@TempDir Path tempDir)
+            throws Exception {
+        Path gff3 = tempDir.resolve("input.gff3");
+        Files.writeString(
+                gff3,
+                "##gff-version 3\r\n"
+                        + "##sequence-region seq1 1 30\r\n"
+                        + "seq1\t.\tCDS\t1\t18\t.\t+\t0\tID=cds1\r\n"
+                        + "\r\n"
+                        + " \t \r\n"
+                        + "\r\n"
+                        + ">seq1|cds1\r\n"
+                        + "MKFGP\r\n");
+        ValidationEngine engine = getValidationEngine();
+
+        List<GFF3Annotation> annotations = readAnnotations(engine, gff3);
+
+        assertEquals(1, annotations.size());
+        assertEquals(1, annotations.get(0).getFeatures().size());
+        List<ValidationException> errors = errorsOf(engine, "GFF3_FASTA_DIRECTIVE_MISSING");
+        assertEquals(1, errors.size());
+        // The blank lines are skipped but still counted.
+        assertEquals(7, errors.get(0).getLine());
+    }
+
+    @Test
+    void fastaRecordsWithoutDirective_ruleOff_notReported(@TempDir Path tempDir) throws Exception {
+        Path gff3 = tempDir.resolve("input.gff3");
+        Files.writeString(
+                gff3,
+                "##gff-version 3\n"
+                        + "##sequence-region seq1 1 30\n"
+                        + "seq1\t.\tCDS\t1\t18\t.\t+\t0\tID=cds1\n"
+                        + ">seq1|cds1\n"
+                        + "MKFGP\n");
+        ValidationEngine engine = getValidationEngineBuilder()
+                .overrideMethodRules(Map.of("GFF3_FASTA_DIRECTIVE_MISSING", RuleSeverity.OFF))
+                .build();
+
+        List<GFF3Annotation> annotations = readAnnotations(engine, gff3);
+
+        assertEquals(1, annotations.size());
+        assertEquals(1, annotations.get(0).getFeatures().size());
+        assertTrue(errorsOf(engine, "GFF3_FASTA_DIRECTIVE_MISSING").isEmpty());
+    }
+
+    @Test
+    void fastaRecordsAfterDirective_notReported(@TempDir Path tempDir) throws Exception {
+        Path gff3 = writeGff3(tempDir, "input.gff3", "seq1\t.\tCDS\t1\t18\t.\t+\t0\tID=cds1\n", ">seq1|cds1\nMKFGP\n");
+        ValidationEngine engine = getValidationEngine();
+
+        readAnnotations(engine, gff3);
+
+        assertTrue(errorsOf(engine, "GFF3_FASTA_DIRECTIVE_MISSING").isEmpty());
+    }
+
+    @Test
+    void noFastaRecordsAndNoDirective_notReported(@TempDir Path tempDir) throws Exception {
+        Path gff3 = tempDir.resolve("input.gff3");
+        Files.writeString(
+                gff3,
+                "##gff-version 3\n" + "##sequence-region seq1 1 30\n" + "seq1\t.\tCDS\t1\t18\t.\t+\t0\tID=cds1\n");
+        ValidationEngine engine = getValidationEngine();
+
+        List<GFF3Annotation> annotations = readAnnotations(engine, gff3);
+
+        assertEquals(1, annotations.size());
+        assertTrue(errorsOf(engine, "GFF3_FASTA_DIRECTIVE_MISSING").isEmpty());
+    }
+
     // ---tests for end-of-file (FILE) validations
 
     @Test
@@ -884,5 +1004,25 @@ public class GFF3FileReaderTest {
             }
         }
         return engine.getContext().get(TranslationState.class);
+    }
+
+    /** Reads the whole file through the engine and returns every annotation, unmerged. */
+    private static List<GFF3Annotation> readAnnotations(ValidationEngine engine, Path gff3) throws Exception {
+        List<GFF3Annotation> annotations = new ArrayList<>();
+        try (GFF3FileReader gff3Reader = new GFF3FileReader(engine, gff3)) {
+            gff3Reader.readHeader();
+            GFF3Annotation annotation;
+            while ((annotation = gff3Reader.readAnnotation()) != null) {
+                annotations.add(annotation);
+            }
+        }
+        return annotations;
+    }
+
+    /** The errors the engine collected for one rule. */
+    private static List<ValidationException> errorsOf(ValidationEngine engine, String rule) {
+        return engine.getCollectedErrors().stream()
+                .filter(error -> rule.equals(error.getValidationRule()))
+                .toList();
     }
 }
