@@ -58,10 +58,58 @@ class MasterSetLinksTest {
     }
 
     @Test
+    void wgsContigStillEmitsLinksWhenMasterDataClassIsMissing() {
+        MasterMetadata m = metadata(null);
+        m.setContigDataclass("WGS");
+        m.setWgsSet("CAXMYH01");
+        assertEquals(List.of("CAXMYH010000000", "CAXMYH000000000"), links(m, new Entry()));
+    }
+
+    @Test
     void unparseableAccessionOnlyEmitsMaster() {
         MasterMetadata m = metadata("SET");
         m.setAccession("invalid");
         assertEquals(List.of("invalid"), links(m, new Entry()));
+    }
+
+    @Test
+    void ordinaryConAccessionDoesNotInventARootSet() {
+        // CM000001 has no version part, so it is not a set accession and has no root set.
+        MasterMetadata m = metadata("CON");
+        m.setAccession("CM000001");
+        assertEquals(List.of("CM000001"), links(m, new Entry()));
+        m.setAccession("OZ077731");
+        assertEquals(List.of("OZ077731"), links(m, new Entry()));
+    }
+
+    @Test
+    void ordinarySetAccessionDoesNotInventARootSet() {
+        MasterMetadata m = metadata("SET");
+        m.setAccession("AB123456");
+        assertEquals(List.of("AB123456"), links(m, new Entry()));
+    }
+
+    @Test
+    void scaffoldShapedAccessionOnlyEmitsMaster() {
+        // The accession matcher does not recognise the scaffold form, so nothing is derived.
+        MasterMetadata m = metadata("SET");
+        m.setAccession("CAXMYHS01000001");
+        assertEquals(List.of("CAXMYHS01000001"), links(m, new Entry()));
+    }
+
+    @Test
+    void longerSetPrefixKeepsTheAccessionWidth() {
+        MasterMetadata m = metadata("SET");
+        m.setAccession("ABCD01000000");
+        assertEquals(List.of("ABCD01000000", "ABCD00000000"), links(m, new Entry()));
+    }
+
+    @Test
+    void explicitWgsSetStillWinsForAnOrdinaryAccession() {
+        MasterMetadata m = metadata("SET");
+        m.setAccession("CM000001");
+        m.setWgsSet("CAXMYH01");
+        assertEquals(List.of("CM000001", "CAXMYH000000000"), links(m, new Entry()));
     }
 
     private static MasterMetadata metadata(String dataClass) {

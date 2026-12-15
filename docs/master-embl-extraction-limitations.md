@@ -13,9 +13,14 @@ is valid for all of those entries should be propagated, which is why the length 
 DR lines are deliberately dropped (below).
 
 The sequencetools reader never populates `contigDataclass` or a WGS set for an EMBL
-master, so an EMBL master never triggers the WGS-contig mapping path (contig data class,
-per-contig RP, `ENA; ...; SET` back-links, `KW WGS`). A SET accession alone is not treated
-as WGS. The master's own ID-line data class (e.g. `SET`) is carried over as `dataClass`.
+master, so an EMBL master does not trigger the WGS-contig mapping path (contig data class
+and `KW WGS`). A SET accession alone is not treated as WGS. The master's own ID-line
+data class is carried over as `dataClass`. SET, WGS and CON masters can nevertheless
+produce `ENA; ...; SET` back-links independently of that path: the master accession, and
+a root-set accession when the master is set-shaped (prefix, version and number, such as
+`CAXMYH010000000`, giving `CAXMYH000000000`). An ordinary accession such as `CM000001`
+has no version part, so it gets only the master link. References use the output
+entry range when its length is known, as described below.
 
 ## ID-line length: not propagated
 

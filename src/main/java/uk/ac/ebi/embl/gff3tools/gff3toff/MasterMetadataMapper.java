@@ -253,8 +253,10 @@ final class MasterMetadataMapper {
         if (m.getMd5() != null) {
             addXRefIfAbsent(entry, "MD5", m.getMd5(), null);
         }
-        // SET links describe the master, independently of contig materialization.
-        if ("SET".equalsIgnoreCase(m.getDataClass())
+        // SET links describe the master, independently of contig materialization. A WGS contig
+        // master always carries them, whatever its own data class says.
+        if (isWgsContig
+                || "SET".equalsIgnoreCase(m.getDataClass())
                 || "WGS".equalsIgnoreCase(m.getDataClass())
                 || "CON".equalsIgnoreCase(m.getDataClass())) {
             if (m.getAccession() != null) {
@@ -262,8 +264,16 @@ final class MasterMetadataMapper {
             }
             String rootSet = wgsRootSetAccession(m.getWgsSet());
             if (m.getWgsSet() == null && m.getAccession() != null) {
+                // Only a set-shaped accession (prefix + version + number, e.g. CAXMYH010000000)
+                // has a root set. An ordinary sequence accession such as CM000001 parses with no
+                // version part, and padding its prefix would invent a link to a set that does
+                // not exist.
                 var accession = AccessionMatcher.getSplittedAccession(m.getAccession());
-                if (accession != null && accession.prefix != null && !accession.prefix.isEmpty()) {
+                if (accession != null
+                        && accession.prefix != null
+                        && !accession.prefix.isEmpty()
+                        && accession.version != null
+                        && !accession.version.isEmpty()) {
                     rootSet = accession.prefix + "0".repeat(m.getAccession().length() - accession.prefix.length());
                 }
             }
