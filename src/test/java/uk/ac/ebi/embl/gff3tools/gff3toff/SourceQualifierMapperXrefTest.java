@@ -44,7 +44,7 @@ class SourceQualifierMapperXrefTest {
         mapper.applyLandmark(landmark, region, sequence, source);
         mapper.applyLandmark(landmark, region, sequence, source);
 
-        assertEquals(List.of("ENA:OTHER", "ENA:WITH_SECONDARY"), values(source));
+        assertEquals(List.of("ENA:OTHER"), values(source));
         assertEquals(2, source.getXRefs().size());
         assertEquals(
                 "SECONDARY",
@@ -57,6 +57,9 @@ class SourceQualifierMapperXrefTest {
         String output = render(source);
         assertEquals(1, occurrences(output, "/db_xref=\"ENA:ABC123\""), output);
         assertEquals(1, occurrences(output, "/db_xref=\"ENA:OTHER\""), output);
+        // The writer drops the secondary accession, so a plain landmark value for an xref that
+        // already carries one must not print the same line a second time.
+        assertEquals(1, occurrences(output, "/db_xref=\"ENA:WITH_SECONDARY\""), output);
     }
 
     @Test

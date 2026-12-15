@@ -29,7 +29,12 @@ class MasterSetLinksTest {
     void emblSetDerivesRootWithoutContigMaterialization() {
         MasterMetadata m = metadata("sEt");
         m.setEmblSource(true);
-        assertEquals(List.of("CAXMYH010000000", "CAXMYH000000000"), links(m, new Entry()));
+        Entry entry = new Entry();
+        assertEquals(List.of("CAXMYH010000000", "CAXMYH000000000"), links(m, entry));
+        // The links must not switch on WGS contig materialization: the entry keeps the master's
+        // own data class and gets no WGS keyword.
+        assertEquals("sEt", entry.getDataClass());
+        assertTrue(entry.getKeywords().stream().noneMatch(k -> "WGS".equalsIgnoreCase(k.getText())));
     }
 
     @Test

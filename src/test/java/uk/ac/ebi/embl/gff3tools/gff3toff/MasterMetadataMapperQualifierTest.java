@@ -135,6 +135,20 @@ class MasterMetadataMapperQualifierTest {
     }
 
     @Test
+    void explicitXrefDeduplicatesAgainstExistingXrefWithSecondaryAccession() {
+        MasterMetadata metadata = new MasterMetadata();
+        metadata.setEmblSource(true);
+        metadata.setSourceQualifiers(List.of(new SourceQualifierData("db_xref", "ENA:WITH_SECONDARY")));
+        SourceFeature source = new FeatureFactory().createSourceFeature();
+        source.addXRef(new XRef("ENA", "WITH_SECONDARY", "SECONDARY"));
+        apply(metadata, source);
+        // The writer prints only database:accession, so adding the plain xref would repeat the line.
+        assertEquals(1, source.getXRefs().size());
+        assertEquals("SECONDARY", source.getXRefs().get(0).getSecondaryAccession());
+        assertEquals(0, source.getQualifiers("db_xref").size());
+    }
+
+    @Test
     void explicitXrefDeduplicatesAgainstExistingQualifier() {
         MasterMetadata metadata = new MasterMetadata();
         metadata.setEmblSource(true);

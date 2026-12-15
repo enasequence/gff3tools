@@ -139,11 +139,14 @@ final class SourceQualifierMapper {
         }
     }
 
+    /**
+     * Whether the source already carries this {@code database:accession}. The writer prints only
+     * database and primary accession, so an xref with a secondary accession renders the same
+     * {@code /db_xref} line as a plain one; adding the plain value would print it twice.
+     */
     static boolean hasXRef(SourceFeature source, String value) {
         return source.getXRefs().stream()
-                .anyMatch(x -> Objects.equals(value, x.getDatabase() + ":" + x.getPrimaryAccession())
-                        && (x.getSecondaryAccession() == null
-                                || x.getSecondaryAccession().isEmpty()));
+                .anyMatch(x -> Objects.equals(value, x.getDatabase() + ":" + x.getPrimaryAccession()));
     }
 
     boolean hasChromosomeQualifier(SourceFeature sourceFt) {

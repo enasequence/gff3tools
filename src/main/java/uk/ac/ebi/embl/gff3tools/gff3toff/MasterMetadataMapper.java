@@ -234,18 +234,18 @@ final class MasterMetadataMapper {
     }
 
     private List<Reference> mapReferencesAndCrossReferences(
-            MasterMetadata m, Entry entry, boolean isWgsContig, long contigLength) {
+            MasterMetadata m, Entry entry, boolean isWgsContig, long idLineLength) {
         // Project: PR line
         if (m.getProject() != null) {
             entry.addProjectAccession(new Text(m.getProject()));
         }
 
         // All master references span the output entry when its length is known.
-        Long contigRpLength = contigLength > 0 ? contigLength : null;
+        Long rpLength = idLineLength > 0 ? idLineLength : null;
         List<Reference> references = new ArrayList<>();
         if (m.getReferences() != null) {
             for (ReferenceData refData : m.getReferences()) {
-                references.add(mapReference(refData, entry, contigRpLength));
+                references.add(mapReference(refData, entry, rpLength));
             }
         }
 
@@ -394,7 +394,7 @@ final class MasterMetadataMapper {
                 if ("db_xref".equals(name) && value != null && value.indexOf(':') > 0) {
                     int separator = value.indexOf(':');
                     XRef xref = new XRef(value.substring(0, separator), value.substring(separator + 1));
-                    if (!sourceFt.getXRefs().contains(xref)
+                    if (!SourceQualifierMapper.hasXRef(sourceFt, value)
                             && sourceFt.getQualifiers("db_xref").stream()
                                     .noneMatch(q -> Objects.equals(value, q.getValue()))) {
                         sourceFt.addXRef(xref);
@@ -419,15 +419,15 @@ final class MasterMetadataMapper {
 
     /**
      * Maps a ReferenceData to an EMBL Reference (see {@link ReferenceMapper}) and adds it to
-     * the entry. When {@code contigRpLength} is non-null the Reference is given an RP range
-     * of 1..contigRpLength.
+     * the entry. When {@code rpLength} is non-null the Reference is given an RP range of
+     * 1..rpLength, the length of the whole output entry.
      */
-    private Reference mapReference(ReferenceData refData, Entry entry, Long contigRpLength) {
+    private Reference mapReference(ReferenceData refData, Entry entry, Long rpLength) {
         Reference reference = ReferenceMapper.map(refData);
 
-        if (contigRpLength != null && contigRpLength > 0) {
+        if (rpLength != null && rpLength > 0) {
             Order<LocalRange> rpLocations = new Order<>();
-            rpLocations.addLocation(locationFactory.createLocalRange(1L, contigRpLength));
+            rpLocations.addLocation(locationFactory.createLocalRange(1L, rpLength));
             reference.setLocations(rpLocations);
         }
 

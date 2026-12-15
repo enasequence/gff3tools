@@ -68,14 +68,18 @@ accession are intentionally kept as separate DR lines. A BioSample derived from
 ## Source qualifiers
 
 Source qualifier occurrences retained by the parser are kept separately from scalar JSON
-search fields. The inspected sequencetools FeatureReader discards non-taxon `db_xref`
-qualifiers during parsing; they cannot be recovered or propagated by this extractor.
-This is a pre-existing parser limitation, outside TTENA-14 parity scope. Taxon
-`db_xref` is handled as a taxon ID. See
-[the probe](probes/embl-nontaxon-xref-20261214.md) for evidence. Mapping emits distinct name/value pairs once, including valueless flags.
+search fields. The sequencetools `FeatureReader` stores a `db_xref` only when it matches
+`taxon:<id>` (as the source tax ID); any other `db_xref` value is not added to the
+feature, so it cannot be recovered or propagated by this extractor. This is a
+pre-existing parser limitation, outside TTENA-14 parity scope. Mapping emits distinct
+name/value pairs once, including valueless flags.
 Organism and taxon use the dedicated taxonomy path; the ID molecule type takes
 precedence over the source qualifier. Chromosome and organelle occurrences are retained
 even when the scalar representation is ambiguous.
+
+The EMBL and JSON paths differ for `/country`: an EMBL master's `/country` is emitted as
+written, as getsetff does, while the JSON `searchFields` path never emits it (it is in
+`SEARCH_FIELDS_SKIP`; current masters use `geo_loc_name`).
 
 ## References
 
