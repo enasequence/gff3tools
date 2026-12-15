@@ -46,10 +46,14 @@ class SourceQualifierMapperXrefTest {
 
         assertEquals(List.of("ENA:OTHER", "ENA:WITH_SECONDARY"), values(source));
         assertEquals(2, source.getXRefs().size());
-        assertEquals("SECONDARY", source.getXRefs().stream()
-                .filter(x -> "WITH_SECONDARY".equals(x.getPrimaryAccession())
-                        && "SECONDARY".equals(x.getSecondaryAccession()))
-                .findFirst().orElseThrow().getSecondaryAccession());
+        assertEquals(
+                "SECONDARY",
+                source.getXRefs().stream()
+                        .filter(x -> "WITH_SECONDARY".equals(x.getPrimaryAccession())
+                                && "SECONDARY".equals(x.getSecondaryAccession()))
+                        .findFirst()
+                        .orElseThrow()
+                        .getSecondaryAccession());
         String output = render(source);
         assertEquals(1, occurrences(output, "/db_xref=\"ENA:ABC123\""), output);
         assertEquals(1, occurrences(output, "/db_xref=\"ENA:OTHER\""), output);

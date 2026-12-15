@@ -13,6 +13,7 @@ package uk.ac.ebi.embl.gff3tools.gff3toff;
 import java.util.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import uk.ac.ebi.embl.api.AccessionMatcher;
 import uk.ac.ebi.embl.api.entry.Entry;
 import uk.ac.ebi.embl.api.entry.Text;
 import uk.ac.ebi.embl.api.entry.XRef;
@@ -78,7 +79,8 @@ final class MasterMetadataMapper {
         mapTaxonomy(m, sourceFt, isWgsContig);
         mapDatesAndLength(m, sequenceRegion, entry, isWgsContig, contigLength);
         // Use the same selected length as the ID line, not the raw region length.
-        List<Reference> references = mapReferencesAndCrossReferences(m, entry, isWgsContig, entry.getIdLineSequenceLength());
+        List<Reference> references =
+                mapReferencesAndCrossReferences(m, entry, isWgsContig, entry.getIdLineSequenceLength());
         mapSampleAndSearchFields(m, entry, sourceFt, isWgsContig);
         return references;
     }
@@ -251,14 +253,20 @@ final class MasterMetadataMapper {
         if (m.getMd5() != null) {
             addXRefIfAbsent(entry, "MD5", m.getMd5(), null);
         }
-        // For WGS contigs the reference flatfile points back to two SET accessions
-        // before the run accession: the master entry (m.accession) and the WGS root
-        // set (6-char letter prefix from m.wgsSet + 9 zeros, e.g. "CAXMYH01" → "CAXMYH000000000").
-        if (isWgsContig) {
+        // SET links describe the master, independently of contig materialization.
+        if ("SET".equalsIgnoreCase(m.getDataClass())
+                || "WGS".equalsIgnoreCase(m.getDataClass())
+                || "CON".equalsIgnoreCase(m.getDataClass())) {
             if (m.getAccession() != null) {
                 addXRefIfAbsent(entry, "ENA", m.getAccession(), "SET");
             }
             String rootSet = wgsRootSetAccession(m.getWgsSet());
+            if (m.getWgsSet() == null && m.getAccession() != null) {
+                var accession = AccessionMatcher.getSplittedAccession(m.getAccession());
+                if (accession != null && accession.prefix != null && !accession.prefix.isEmpty()) {
+                    rootSet = accession.prefix + "0".repeat(m.getAccession().length() - accession.prefix.length());
+                }
+            }
             if (rootSet != null) {
                 addXRefIfAbsent(entry, "ENA", rootSet, "SET");
             }
@@ -368,7 +376,8 @@ final class MasterMetadataMapper {
             for (SourceQualifierData qualifier : m.getSourceQualifiers()) {
                 String name = qualifier.name();
                 String value = qualifier.value();
-                if ("organism".equals(name) || "mol_type".equals(name)
+                if ("organism".equals(name)
+                        || "mol_type".equals(name)
                         || ("db_xref".equals(name) && value != null && value.startsWith("taxon:"))) {
                     continue;
                 }
@@ -384,8 +393,7 @@ final class MasterMetadataMapper {
                 }
                 boolean exists = sourceFt.getQualifiers(name).stream()
                         .anyMatch(q -> Objects.equals(value, q.getValue())
-                                || ("organelle".equals(name) && value != null
-                                        && value.equalsIgnoreCase(q.getValue())));
+                                || ("organelle".equals(name) && value != null && value.equalsIgnoreCase(q.getValue())));
                 if (!exists) {
                     if (value == null) {
                         sourceFt.addQualifier(qualifierFactory.createQualifier(name));

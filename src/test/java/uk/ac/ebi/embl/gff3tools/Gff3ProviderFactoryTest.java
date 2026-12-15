@@ -30,10 +30,12 @@ class Gff3ProviderFactoryTest {
     void acceptsSingleMasterEntry() throws Exception {
         Path path = tempDir.resolve("master.embl");
         Files.writeString(path, masterText());
-        assertEquals("CAXMMS010000000", Gff3ProviderFactory.parseMasterEntrySource(path)
-                .getMetadata("any")
-                .orElseThrow()
-                .getAccession());
+        assertEquals(
+                "CAXMMS010000000",
+                Gff3ProviderFactory.parseMasterEntrySource(path)
+                        .getMetadata("any")
+                        .orElseThrow()
+                        .getAccession());
     }
 
     @Test

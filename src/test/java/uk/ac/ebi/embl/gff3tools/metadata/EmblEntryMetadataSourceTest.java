@@ -93,7 +93,8 @@ class EmblEntryMetadataSourceTest {
         source.addQualifier("mol_type", "genomic RNA");
         var qualifiers = new EmblEntryMetadataSource(entry).getMetadata().getSourceQualifiers();
         assertEquals(3, qualifiers.stream().filter(q -> "note".equals(q.name())).count());
-        assertEquals(2, qualifiers.stream().filter(q -> "db_xref".equals(q.name())).count());
+        assertEquals(
+                2, qualifiers.stream().filter(q -> "db_xref".equals(q.name())).count());
         assertTrue(qualifiers.contains(new SourceQualifierData("environmental_sample", null)));
         assertTrue(qualifiers.contains(new SourceQualifierData("metagenomic", null)));
         assertTrue(qualifiers.contains(new SourceQualifierData("chromosome", "1")));

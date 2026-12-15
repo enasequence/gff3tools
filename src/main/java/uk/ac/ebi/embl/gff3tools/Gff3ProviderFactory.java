@@ -162,8 +162,8 @@ public final class Gff3ProviderFactory {
             Entry masterEntry = null;
             while (entryReader.read() != null && entryReader.isEntry()) {
                 if (masterEntry != null) {
-                    throw new CLIException("Multiple entries found in --master-entry EMBL file; expected exactly one: "
-                            + path);
+                    throw new CLIException(
+                            "Multiple entries found in --master-entry EMBL file; expected exactly one: " + path);
                 }
                 masterEntry = entryReader.getEntry();
             }

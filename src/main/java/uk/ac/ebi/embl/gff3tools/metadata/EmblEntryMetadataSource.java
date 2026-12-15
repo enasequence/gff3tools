@@ -66,8 +66,6 @@ public class EmblEntryMetadataSource implements MasterMetadataSource {
         meta.setLastUpdatedRelease(entry.getLastUpdatedRelease());
         // No length: the ID-line number isn't per-entry (SET masters hold a contig count, "63 SQ").
 
-
-
         if (entry.getPrimaryAccession() != null) {
             meta.setAccession(entry.getPrimaryAccession());
         }

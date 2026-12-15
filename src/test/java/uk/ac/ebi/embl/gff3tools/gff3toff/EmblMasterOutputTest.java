@@ -1,6 +1,12 @@
 /*
  * Copyright 2025 EMBL - European Bioinformatics Institute
- * Licensed under the Apache License, Version 2.0.
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this
+ * file except in compliance with the License. You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software distributed under the
+ * License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+ * CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
  */
 package uk.ac.ebi.embl.gff3tools.gff3toff;
 
@@ -17,22 +23,23 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import uk.ac.ebi.embl.api.entry.Entry;
-import uk.ac.ebi.embl.flatfile.writer.embl.EmblEntryWriter;
-import uk.ac.ebi.embl.flatfile.writer.embl.EmblReferenceWriter;
-import uk.ac.ebi.embl.flatfile.writer.WrapType;
 import uk.ac.ebi.embl.flatfile.reader.ReaderOptions;
 import uk.ac.ebi.embl.flatfile.reader.embl.EmblEntryReader;
-import uk.ac.ebi.embl.gff3tools.metadata.EntryReferenceMapper;
+import uk.ac.ebi.embl.flatfile.writer.WrapType;
+import uk.ac.ebi.embl.flatfile.writer.embl.EmblEntryWriter;
+import uk.ac.ebi.embl.flatfile.writer.embl.EmblReferenceWriter;
 import uk.ac.ebi.embl.gff3tools.Gff3ProviderFactory;
 import uk.ac.ebi.embl.gff3tools.gff3.GFF3Annotation;
 import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3SequenceRegion;
 import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3FileReader;
+import uk.ac.ebi.embl.gff3tools.metadata.EntryReferenceMapper;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadata;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadataProvider;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationContext;
 
 class EmblMasterOutputTest {
-    @TempDir Path tempDir;
+    @TempDir
+    Path tempDir;
 
     @Test
     void realSubmissionAndArticleAndExplicitQualifiersSurviveTwoMappings() throws Exception {
@@ -40,9 +47,11 @@ class EmblMasterOutputTest {
         String master = Files.readString(Path.of("src/test/resources/master_output/AB000001.1.embl"));
         String anchor = "FT                   /strain=\"AG-3\"";
         assertEquals(1, occurrences(master, anchor));
-        master = master.replace(anchor, "FT                   /note=\"first\"\n"
-                + "FT                   /note=\"second\"\nFT                   /note=\"first\"\n"
-                + "FT                   /environmental_sample\n" + anchor);
+        master = master.replace(
+                anchor,
+                "FT                   /note=\"first\"\n"
+                        + "FT                   /note=\"second\"\nFT                   /note=\"first\"\n"
+                        + "FT                   /environmental_sample\n" + anchor);
         Path path = tempDir.resolve("master.embl");
         Files.writeString(path, master);
         MasterMetadataProvider provider = Gff3ProviderFactory.buildMetadataProvider(path);
@@ -92,7 +101,8 @@ class EmblMasterOutputTest {
             ReaderOptions options = new ReaderOptions();
             options.setIgnoreSequence(true);
             try (var input = Files.newBufferedReader(Path.of("src/test/resources/master_output", fixture))) {
-                EmblEntryReader reader = new EmblEntryReader(input, EmblEntryReader.Format.EMBL_FORMAT, fixture, options);
+                EmblEntryReader reader =
+                        new EmblEntryReader(input, EmblEntryReader.Format.EMBL_FORMAT, fixture, options);
                 reader.read();
                 Entry entry = reader.getEntry();
                 assertFalse(entry.getReferences().isEmpty());
@@ -100,7 +110,9 @@ class EmblMasterOutputTest {
                     StringWriter original = new StringWriter();
                     new EmblReferenceWriter(entry, reference, WrapType.EMBL_WRAP).write(original);
                     StringWriter mapped = new StringWriter();
-                    new EmblReferenceWriter(entry, ReferenceMapper.map(EntryReferenceMapper.map(reference)), WrapType.EMBL_WRAP).write(mapped);
+                    new EmblReferenceWriter(
+                                    entry, ReferenceMapper.map(EntryReferenceMapper.map(reference)), WrapType.EMBL_WRAP)
+                            .write(mapped);
                     assertEquals(original.toString(), mapped.toString(), fixture);
                 }
             }
@@ -119,7 +131,8 @@ class EmblMasterOutputTest {
             StringWriter original = new StringWriter();
             new EmblReferenceWriter(entry, thesis, WrapType.EMBL_WRAP).write(original);
             StringWriter mapped = new StringWriter();
-            new EmblReferenceWriter(entry, ReferenceMapper.map(EntryReferenceMapper.map(thesis)), WrapType.EMBL_WRAP).write(mapped);
+            new EmblReferenceWriter(entry, ReferenceMapper.map(EntryReferenceMapper.map(thesis)), WrapType.EMBL_WRAP)
+                    .write(mapped);
             assertTrue(original.toString().contains("IPK Gatersleben.."), original.toString());
             assertEquals(original.toString().replace("IPK Gatersleben..", "IPK Gatersleben."), mapped.toString());
         }
@@ -134,7 +147,11 @@ class EmblMasterOutputTest {
         String serialized = json.writeValueAsString(metadata);
         assertFalse(serialized.contains("sourceQualifiers"));
         assertFalse(serialized.contains("emblSource"));
-        assertEquals("json note", json.readValue(serialized, MasterMetadata.class).getSearchFields().get("note"));
+        assertEquals(
+                "json note",
+                json.readValue(serialized, MasterMetadata.class)
+                        .getSearchFields()
+                        .get("note"));
     }
 
     @Test
@@ -164,7 +181,10 @@ class EmblMasterOutputTest {
             StringWriter result = new StringWriter();
             new EmblReferenceWriter(entry, reference, WrapType.EMBL_WRAP).write(original);
             new EmblReferenceWriter(entry, mapped, WrapType.EMBL_WRAP).write(result);
-            assertEquals(original.toString(), result.toString(), publication.getClass().getSimpleName());
+            assertEquals(
+                    original.toString(),
+                    result.toString(),
+                    publication.getClass().getSimpleName());
             assertTrue(result.toString().contains("Genome Consortium"), result.toString());
             assertTrue(result.toString().contains("reference comment"), result.toString());
         }
@@ -227,9 +247,17 @@ class EmblMasterOutputTest {
         when(reader.getTranslationOffsetMap()).thenReturn(Map.of());
         Entry mapped = new GFF3Mapper(reader, context).mapGFF3ToEntry(annotation("seq", 500));
         String output = render(mapped);
-        for (String value : List.of("/note=\"first\"", "/note=\"second\"", "/environmental_sample",
-                "/metagenomic", "/chromosome=\"1\"", "/organelle=\"mitochondrion\"",
-                "BioSample:SAMEA1", "BioSample:SAMEA2", "taxon:12345", "/mol_type=\"genomic DNA\"")) {
+        for (String value : List.of(
+                "/note=\"first\"",
+                "/note=\"second\"",
+                "/environmental_sample",
+                "/metagenomic",
+                "/chromosome=\"1\"",
+                "/organelle=\"mitochondrion\"",
+                "BioSample:SAMEA1",
+                "BioSample:SAMEA2",
+                "taxon:12345",
+                "/mol_type=\"genomic DNA\"")) {
             assertEquals(1, occurrences(output, value), value + "\n" + output);
         }
         assertFalse(output.contains("genomic RNA"), output);
@@ -259,9 +287,10 @@ class EmblMasterOutputTest {
 
     @Test
     void jsonStdReferencesUseSelectedIdLengthAndRemainIsolated() throws Exception {
-        MasterMetadata metadata = new ObjectMapper().readValue(
-                "{\"dataClass\":\"STD\",\"sequenceLength\":1234,\"references\":[{\"number\":1,\"title\":\"Study\"}]}",
-                MasterMetadata.class);
+        MasterMetadata metadata = new ObjectMapper()
+                .readValue(
+                        "{\"dataClass\":\"STD\",\"sequenceLength\":1234,\"references\":[{\"number\":1,\"title\":\"Study\"}]}",
+                        MasterMetadata.class);
         String snapshot = new ObjectMapper().writeValueAsString(metadata.getReferences());
         MasterMetadataProvider provider = new MasterMetadataProvider();
         provider.addSource(id -> Optional.of(metadata));
@@ -283,9 +312,10 @@ class EmblMasterOutputTest {
 
     @Test
     void sequenceLengthOverridesMetadataForMasterReferenceRanges() throws Exception {
-        MasterMetadata metadata = new ObjectMapper().readValue(
-                "{\"dataClass\":\"STD\",\"sequenceLength\":1234,\"references\":[{\"number\":1,\"title\":\"Study\"}]}",
-                MasterMetadata.class);
+        MasterMetadata metadata = new ObjectMapper()
+                .readValue(
+                        "{\"dataClass\":\"STD\",\"sequenceLength\":1234,\"references\":[{\"number\":1,\"title\":\"Study\"}]}",
+                        MasterMetadata.class);
         String snapshot = new ObjectMapper().writeValueAsString(metadata.getReferences());
         MasterMetadataProvider provider = new MasterMetadataProvider();
         provider.addSource(id -> Optional.of(metadata));
