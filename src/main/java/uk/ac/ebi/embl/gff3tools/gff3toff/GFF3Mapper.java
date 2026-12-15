@@ -23,6 +23,7 @@ import uk.ac.ebi.embl.api.entry.feature.SourceFeature;
 import uk.ac.ebi.embl.api.entry.location.*;
 import uk.ac.ebi.embl.api.entry.qualifier.Qualifier;
 import uk.ac.ebi.embl.api.entry.qualifier.QualifierFactory;
+import uk.ac.ebi.embl.api.entry.reference.Reference;
 import uk.ac.ebi.embl.api.entry.sequence.Sequence;
 import uk.ac.ebi.embl.api.entry.sequence.SequenceFactory;
 import uk.ac.ebi.embl.gff3tools.exception.ReadException;
@@ -94,7 +95,7 @@ public class GFF3Mapper {
         SourceFeature sourceFeature = initializeEntry(sequenceRegion);
         Sequence sequence = entry.getSequence();
 
-        var masterReferences = masterMetadataMapper.apply(sequenceRegion, entry, sequence, sourceFeature);
+        List<Reference> masterReferences = masterMetadataMapper.apply(sequenceRegion, entry, sequence, sourceFeature);
         applyFastaHeader(sequenceRegion, sequence, sourceFeature);
         applyTopology(sequenceRegion, sequence);
         circularSequenceLength = sequenceRegion != null && sequence.getTopology() == Sequence.Topology.CIRCULAR

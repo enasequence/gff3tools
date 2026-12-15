@@ -10,6 +10,7 @@
  */
 package uk.ac.ebi.embl.gff3tools.metadata;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
@@ -103,7 +104,7 @@ public class EmblEntryMetadataSource implements MasterMetadataSource {
         SourceFeature sourceFeature = entry.getPrimarySourceFeature();
         if (sourceFeature != null) {
 
-            var occurrences = new java.util.ArrayList<SourceQualifierData>();
+            List<SourceQualifierData> occurrences = new ArrayList<>();
             sourceFeature.getQualifiers().stream()
                     .map(q -> new SourceQualifierData(q.getName(), q.getValue()))
                     .forEach(occurrences::add);

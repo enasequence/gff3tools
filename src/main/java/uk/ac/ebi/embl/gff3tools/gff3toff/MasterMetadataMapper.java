@@ -268,7 +268,7 @@ final class MasterMetadataMapper {
                 // has a root set. An ordinary sequence accession such as CM000001 parses with no
                 // version part, and padding its prefix would invent a link to a set that does
                 // not exist.
-                var accession = AccessionMatcher.getSplittedAccession(m.getAccession());
+                AccessionMatcher.Accession accession = AccessionMatcher.getSplittedAccession(m.getAccession());
                 if (accession != null
                         && accession.prefix != null
                         && !accession.prefix.isEmpty()
