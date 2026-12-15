@@ -481,6 +481,12 @@ public class TestUtils {
         return annotation;
     }
 
+    /** As above, on {@link #DEFAULT_ACCESSION}, with a sequence region running to the last feature's end. */
+    public static GFF3Annotation createGFF3Annotation(GFF3Feature... features) {
+        long end = Arrays.stream(features).mapToLong(GFF3Feature::getEnd).max().orElse(1);
+        return createGFF3Annotation(DEFAULT_ACCESSION, 1, end, features);
+    }
+
     public static String defaultAccession() {
         return DEFAULT_ACCESSION;
     }
@@ -504,6 +510,12 @@ public class TestUtils {
 
     public static GFF3Feature createGFF3Feature(
             String id, String featureName, String seqId, long start, long end, String strand) {
+        return createGFF3Feature(id, featureName, seqId, start, end, strand, "");
+    }
+
+    /** A feature with the given phase (column 8); {@code id} may be null for a row without an ID. */
+    public static GFF3Feature createGFF3Feature(
+            String id, String featureName, String seqId, long start, long end, String strand, String phase) {
         return new GFF3Feature(
                 Optional.ofNullable(id),
                 Optional.empty(),
@@ -515,6 +527,19 @@ public class TestUtils {
                 end,
                 ".",
                 strand,
-                "");
+                phase);
+    }
+
+    /**
+     * A CDS row on {@link #DEFAULT_ACCESSION} with the given phase and, unless {@code codonStart} is
+     * null, a codon_start attribute. {@code id} may be null for a row without an ID.
+     */
+    public static GFF3Feature createCdsFeature(
+            String id, long start, long end, String strand, String phase, String codonStart) {
+        GFF3Feature cds = createGFF3Feature(id, OntologyTerm.CDS.name(), DEFAULT_ACCESSION, start, end, strand, phase);
+        if (codonStart != null) {
+            cds.addAttribute(GFF3Attributes.CODON_START, codonStart);
+        }
+        return cds;
     }
 }

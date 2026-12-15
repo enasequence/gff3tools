@@ -11,6 +11,7 @@
 package uk.ac.ebi.embl.gff3tools.cli;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static uk.ac.ebi.embl.gff3tools.TestUtils.CDS_SEQUENCE;
 import static uk.ac.ebi.embl.gff3tools.TestUtils.CDS_TRANSLATION;
 import static uk.ac.ebi.embl.gff3tools.TestUtils.WRONG_CDS_TRANSLATION;
 import static uk.ac.ebi.embl.gff3tools.TestUtils.writeCdsGff3;
@@ -655,6 +656,40 @@ class FileConversionCommandTest {
         Path embl = convertCds(";translation=" + CDS_TRANSLATION, "", true);
 
         assertNull(translationOf(embl), "the attribute is removed and not mapped");
+    }
+
+    @Test
+    void conversionToEmbl_phaseOnly_readsTheFrameFromThePhase() throws Exception {
+        // The coding sequence is two bases, then ATG, 29 TTT codons and TAA, split over 1-50 and 61-105.
+        String coding = "GG" + CDS_SEQUENCE.substring(0, 93);
+        Path fasta = tempDir.resolve("sequence.fasta");
+        Files.writeString(
+                fasta,
+                ">seq1 | {\"description\":\"test\", \"molecule_type\":\"genomic DNA\", \"topology\":\"linear\"}\n"
+                        + coding.substring(0, 50) + "C".repeat(10) + coding.substring(50) + "C".repeat(5) + "\n");
+
+        // No codon_start: the frame is given only by the phase of the 5'-most row (2, so codon_start=3).
+        Path inputFile = tempDir.resolve("phase.gff3");
+        Files.writeString(
+                inputFile,
+                """
+                ##gff-version 3
+                ##sequence-region seq1 1 110
+                seq1\t.\tCDS\t1\t50\t.\t+\t2\tID=cds1;partial=start
+                seq1\t.\tCDS\t61\t105\t.\t+\t0\tID=cds1;partial=start
+                ##FASTA
+                >seq1|cds1
+                """
+                        + CDS_TRANSLATION + "\n");
+
+        Path outputFile = tempDir.resolve("output.embl");
+        int exitCode = executeConversion(
+                "conversion", "--sequence", fasta.toString(), inputFile.toString(), outputFile.toString());
+
+        // TRANSLATION_COMPARISON passes only if the translation is read from base 3.
+        assertEquals(0, exitCode);
+        assertTrue(Files.readString(outputFile).contains("/codon_start=3"));
+        assertEquals(CDS_TRANSLATION, translationOf(outputFile));
     }
 
     private int executeConversion(String... args) {
