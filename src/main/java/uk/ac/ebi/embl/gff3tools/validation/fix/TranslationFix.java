@@ -23,6 +23,7 @@ import uk.ac.ebi.embl.gff3tools.gff3.GFF3Feature;
 import uk.ac.ebi.embl.gff3tools.sequence.SequenceLookup;
 import uk.ac.ebi.embl.gff3tools.translation.TranslationResult;
 import uk.ac.ebi.embl.gff3tools.translation.Translator;
+import uk.ac.ebi.embl.gff3tools.utils.CdsLayout;
 import uk.ac.ebi.embl.gff3tools.utils.CoordinateShiftUtils;
 import uk.ac.ebi.embl.gff3tools.utils.OntologyTerm;
 import uk.ac.ebi.embl.gff3tools.utils.PseudoLookup;
@@ -126,14 +127,7 @@ public class TranslationFix {
             PseudoLookup pseudoLookup)
             throws ValidationException {
 
-        boolean isTransSpliced = features.stream().anyMatch(s -> s.hasAttribute(GFF3Attributes.TRANS_SPLICING));
-
-        List<GFF3Feature> sortedFeatures = new ArrayList<>(features);
-        // Sort features by genomic start position when they are not trans-spliced (in virtual
-        // space this is also the reading order across the origin).
-        if (!isTransSpliced) {
-            sortedFeatures.sort(Comparator.comparingLong(GFF3Feature::getStart));
-        }
+        List<GFF3Feature> sortedFeatures = CdsLayout.concatenationOrder(features);
 
         GFF3Feature representative = sortedFeatures.get(0);
         String oldTranslation = lookupOldTranslation(representative);
