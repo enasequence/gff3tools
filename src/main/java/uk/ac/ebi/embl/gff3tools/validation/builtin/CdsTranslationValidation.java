@@ -46,7 +46,7 @@ public class CdsTranslationValidation {
     /**
      * Runs only when translation was requested, and only for features named {@code CDS}, the ones
      * {@code TranslationFix} translates. A CDS with an {@code exception} attribute, or a pseudo CDS,
-     * is exempt. A CDS without an {@code ID} is skipped.
+     * is exempt. A CDS without an {@code ID} is skipped, as it's reported by {@link CdsIdValidation}.
      */
     @ValidationMethod(
             rule = PRESENCE_RULE,
