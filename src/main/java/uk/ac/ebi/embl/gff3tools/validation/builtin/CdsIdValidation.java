@@ -36,13 +36,13 @@ public class CdsIdValidation implements Validation {
     public static final String MISSING_RULE = "CDS_ID_MISSING";
 
     private static final String MISSING_MESSAGE =
-            "CDS at %s:%d..%d has no ID. Every CDS row has to have an ID attribute, and all the rows of a joined CDS should have the same ID attribute.";
+            "CDS at %s:%d..%d has no ID. Every CDS row has to have a non-blank ID attribute, and all the rows of a joined CDS should have the same ID attribute.";
 
     @ValidationMethod(
             rule = MISSING_RULE,
             description = "Every CDS row has an ID",
             type = ValidationType.FEATURE,
-            priority = ValidationPriority.HIGH)
+            priority = ValidationPriority.CRITICAL)
     public void validateIdPresent(GFF3Feature feature, int line) throws ValidationException {
         if (!OntologyTerm.CDS.name().equals(feature.getName())) {
             return;
