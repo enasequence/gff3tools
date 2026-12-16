@@ -114,15 +114,12 @@ class CdsTranslationValidationTest {
         }
 
         @Test
-        void throwsForIdlessCds() {
-            // CDS with no ID cannot be keyed into TranslationState => unexpected state.
+        void skipsIdlessCds() throws Exception {
+            // CDS with no ID has no translation key, so it is skipped; CDS_ID_MISSING reports it.
             GFF3Feature cds = TestUtils.createGFF3Feature(null, null, OntologyTerm.CDS.name(), "seq1", 1, 9);
             GFF3Annotation annotation = TestUtils.createGFF3Annotation("seq1", 1, 100, cds);
 
-            IllegalStateException ex = assertThrows(
-                    IllegalStateException.class, () -> validation.validateTranslationPresence(annotation, 1));
-            assertTrue(ex.getMessage().contains("seq1"));
-            assertTrue(ex.getMessage().contains("1-9"));
+            validation.validateTranslationPresence(annotation, 1);
         }
 
         @Test
