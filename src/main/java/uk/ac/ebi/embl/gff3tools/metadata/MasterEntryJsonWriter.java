@@ -39,8 +39,8 @@ import uk.ac.ebi.embl.flatfile.FlatFileDateUtils;
  * EMBL flat file entry and writes it to disk.
  *
  * <p>Starts from {@link EmblEntryMetadataSource} (identity, description, classification, taxonomy,
- * keywords, project) and adds what that source leaves out: references, DT dates and release
- * numbers and references. Fields the flat file does not carry (assembly
+ * keywords, project, DT dates and release numbers, and references) and adds the literature
+ * cross-references that source leaves out. Fields the flat file does not carry (assembly
  * level, chromosome, search fields, ...) are left out of the JSON rather than guessed.
  */
 public final class MasterEntryJsonWriter {

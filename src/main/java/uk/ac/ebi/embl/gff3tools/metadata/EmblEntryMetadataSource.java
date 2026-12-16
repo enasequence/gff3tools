@@ -10,6 +10,7 @@
  */
 package uk.ac.ebi.embl.gff3tools.metadata;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
@@ -49,6 +50,7 @@ public class EmblEntryMetadataSource implements MasterMetadataSource {
 
     private static MasterMetadata fromEntry(Entry entry) {
         MasterMetadata meta = new MasterMetadata();
+        meta.setEmblSource(true);
         meta.setId(entry.getId());
         // The reader never sets contigDataclass or wgsSet, so an EMBL master can't signal WGS contigs.
         meta.setContigDataclass(entry.getContigDataclass());
@@ -64,8 +66,6 @@ public class EmblEntryMetadataSource implements MasterMetadataSource {
         meta.setFirstPublicRelease(entry.getFirstPublicRelease());
         meta.setLastUpdatedRelease(entry.getLastUpdatedRelease());
         // No length: the ID-line number isn't per-entry (SET masters hold a contig count, "63 SQ").
-
-        // The DTO can't hold repeated or valueless qualifiers; keep the first value.
 
         if (entry.getPrimaryAccession() != null) {
             meta.setAccession(entry.getPrimaryAccession());
@@ -103,6 +103,12 @@ public class EmblEntryMetadataSource implements MasterMetadataSource {
         // fields from there.
         SourceFeature sourceFeature = entry.getPrimarySourceFeature();
         if (sourceFeature != null) {
+
+            List<SourceQualifierData> occurrences = new ArrayList<>();
+            sourceFeature.getQualifiers().stream()
+                    .map(q -> new SourceQualifierData(q.getName(), q.getValue()))
+                    .forEach(occurrences::add);
+            meta.setSourceQualifiers(occurrences);
             var fields = new LinkedHashMap<String, String>();
             for (Qualifier qualifier : sourceFeature.getQualifiers()) {
                 if (qualifier.getValue() != null
@@ -221,7 +227,7 @@ public class EmblEntryMetadataSource implements MasterMetadataSource {
                     .ifPresent(meta::setSample);
         }
 
-        // References aren't extracted: the DTO can't round-trip EMBL publication subtypes/locations.
+        meta.setReferences(EntryReferenceMapper.map(entry.getReferences()));
         return meta;
     }
 

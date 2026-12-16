@@ -1499,7 +1499,7 @@ class GFF3MapperTest {
     }
 
     @Test
-    void wgsContigSuppressesCommonNameNote() throws Exception {
+    void wgsContigPreservesCommonNameNote() throws Exception {
         MasterMetadata meta = createWgsSetMasterMetadata();
         meta.setCommonName("castor bean tick");
         meta.setScientificName("Ixodes ricinus");
@@ -1512,11 +1512,11 @@ class GFF3MapperTest {
         boolean hasCommonNameNote = source.getQualifiers("note").stream()
                 .map(Qualifier::getValue)
                 .anyMatch(v -> v != null && v.startsWith("common name:"));
-        assertFalse(hasCommonNameNote, "WGS contig source feature should not carry a common-name /note");
+        assertTrue(hasCommonNameNote, "WGS contig source feature should carry a common-name /note");
     }
 
     @Test
-    void wgsContigSuppressesGeoLocAndCollectionDateSearchFields() throws Exception {
+    void wgsContigPreservesGeoLocAndCollectionDateSearchFields() throws Exception {
         MasterMetadata meta = createWgsSetMasterMetadata();
         meta.setSearchFields(Map.of(
                 "geo_loc_name", "Tunisia",
@@ -1528,8 +1528,8 @@ class GFF3MapperTest {
         Entry entry = mapper.mapGFF3ToEntry(createAnnotation("CAXMYH010000001", 1, 3118321));
 
         SourceFeature source = (SourceFeature) entry.getFeatures().get(0);
-        assertTrue(source.getQualifiers("geo_loc_name").isEmpty(), "/geo_loc_name suppressed for WGS contig");
-        assertTrue(source.getQualifiers("collection_date").isEmpty(), "/collection_date suppressed for WGS contig");
+        assertFalse(source.getQualifiers("geo_loc_name").isEmpty(), "/geo_loc_name preserved for WGS contig");
+        assertFalse(source.getQualifiers("collection_date").isEmpty(), "/collection_date preserved for WGS contig");
         // isolation_source must still pass through
         assertFalse(source.getQualifiers("isolation_source").isEmpty(), "/isolation_source preserved for WGS contig");
     }
@@ -1589,10 +1589,14 @@ class GFF3MapperTest {
     }
 
     private String embl(MasterMetadata meta, String accession, String referencesJson) throws Exception {
+        return embl(meta, accession, referencesJson, 5000);
+    }
+
+    private String embl(MasterMetadata meta, String accession, String referencesJson, int length) throws Exception {
         meta.setReferences(List.of(REF_MAPPER.readValue(referencesJson, ReferenceData[].class)));
         MasterMetadataProvider provider = providerFromMetadata(Map.of(accession, meta));
         GFF3Mapper mapper = new GFF3Mapper(mockReader(), contextWith(provider));
-        Entry entry = mapper.mapGFF3ToEntry(createAnnotation(accession, 1, 5000));
+        Entry entry = mapper.mapGFF3ToEntry(createAnnotation(accession, 1, length));
         StringWriter writer = new StringWriter();
         EmblEntryWriter entryWriter = new EmblEntryWriter(entry);
         entryWriter.setShowAcStartLine(false);
@@ -1932,14 +1936,24 @@ class GFF3MapperTest {
     }
 
     @Test
-    void v1ReferencePositionIsNotRendered() throws Exception {
+    void v1MasterReferenceSpansOutputEntry() throws Exception {
         String out = embl(
                 """
                 {"referenceNumber": 1, "referencePosition": "1-500",
                  "submitterDetails": {"submittedDate": "2004-12-10"}}
                 """);
-        assertFalse(out.contains("RP   "), out);
+        assertTrue(out.contains("RP   1-5000"), out);
         assertTrue(out.contains("RL   Submitted (10-DEC-2004) to the INSDC."), out);
+    }
+
+    @Test
+    void unknownOutputLengthDoesNotCreateInvalidReferenceRange() throws Exception {
+        for (String reference : List.of(
+                "{\"referenceNumber\":1,\"submitterDetails\":{\"submittedDate\":\"2004-12-10\"}}",
+                "{\"referenceNumber\":1,\"type\":\"UNPUBLISHED\"}")) {
+            String out = embl(new MasterMetadata(), "seq1", "[" + reference + "]", 0);
+            assertFalse(out.contains("RP   1-0"), out);
+        }
     }
 
     @Test
@@ -2019,31 +2033,31 @@ class GFF3MapperTest {
     }
 
     @Test
-    void referencePositionIsRenderedAsRpLine() throws Exception {
+    void v2MasterReferencePositionIsOverridden() throws Exception {
         String out = embl(
                 """
                 {"referenceNumber": 1, "type": "SUBMISSION", "referencePosition": "1-2696255",
                  "submission": {"submittedDate": "2004-12-10", "submitterAddress": "Somewhere"}}
                 """);
-        assertTrue(out.contains("RP   1-2696255"), out);
+        assertTrue(out.contains("RP   1-5000"), out);
     }
 
     @Test
-    void multiRangeReferencePositionIsRenderedAsRpLine() throws Exception {
+    void multiRangeMasterReferencePositionIsOverridden() throws Exception {
         String out = embl(
                 """
                 {"referenceNumber": 1, "type": "ARTICLE", "referencePosition": "1-100,200-300",
                  "article": {"journal": "J. Test", "year": 2007}}
                 """);
-        assertTrue(out.contains("RP   1-100, 200-300"), out);
+        assertTrue(out.contains("RP   1-5000"), out);
     }
 
     @Test
-    void unparseableReferencePositionOmitsRpLineWithoutFailing() throws Exception {
+    void unparseableMasterReferencePositionStillSpansEntry() throws Exception {
         for (String position : List.of("abc", "1-", "0-5", "10-5", "1-5;7-9", "1-99999999999999999999")) {
             String out = embl(
                     "{\"referenceNumber\": 1, \"type\": \"UNPUBLISHED\", \"referencePosition\": \"" + position + "\"}");
-            assertFalse(out.contains("RP   "), position + "\n" + out);
+            assertTrue(out.contains("RP   1-5000"), position + "\n" + out);
             assertTrue(out.contains("RL   Unpublished."), position + "\n" + out);
         }
     }

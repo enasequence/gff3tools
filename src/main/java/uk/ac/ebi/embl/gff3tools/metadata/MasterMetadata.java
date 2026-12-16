@@ -10,6 +10,7 @@
  */
 package uk.ac.ebi.embl.gff3tools.metadata;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,12 @@ import lombok.Setter;
 @Setter
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class MasterMetadata {
+
+    @JsonIgnore
+    private boolean emblSource;
+
+    @JsonIgnore
+    private List<SourceQualifierData> sourceQualifiers;
 
     // ── Identity ──
     private String id;

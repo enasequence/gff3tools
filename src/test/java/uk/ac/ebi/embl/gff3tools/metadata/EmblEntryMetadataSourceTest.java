@@ -78,6 +78,31 @@ class EmblEntryMetadataSourceTest {
     }
 
     @Test
+    void preservesExplicitQualifierOccurrencesIncludingFlags() {
+        Entry entry = createPopulatedEntry();
+        SourceFeature source = entry.getPrimarySourceFeature();
+        source.addQualifier("note", "first");
+        source.addQualifier("note", "second");
+        source.addQualifier("note", "first");
+        source.addQualifier("db_xref", "BioSample:SAMEA1");
+        source.addQualifier("db_xref", "BioSample:SAMEA2");
+        source.addQualifier(qualifierFactory.createQualifier("environmental_sample"));
+        source.addQualifier(qualifierFactory.createQualifier("metagenomic"));
+        source.addQualifier("chromosome", "1");
+        source.addQualifier("organelle", "mitochondrion");
+        source.addQualifier("mol_type", "genomic RNA");
+        var qualifiers = new EmblEntryMetadataSource(entry).getMetadata().getSourceQualifiers();
+        assertEquals(3, qualifiers.stream().filter(q -> "note".equals(q.name())).count());
+        assertEquals(
+                2, qualifiers.stream().filter(q -> "db_xref".equals(q.name())).count());
+        assertTrue(qualifiers.contains(new SourceQualifierData("environmental_sample", null)));
+        assertTrue(qualifiers.contains(new SourceQualifierData("metagenomic", null)));
+        assertTrue(qualifiers.contains(new SourceQualifierData("chromosome", "1")));
+        assertTrue(qualifiers.contains(new SourceQualifierData("organelle", "mitochondrion")));
+        assertTrue(qualifiers.contains(new SourceQualifierData("mol_type", "genomic RNA")));
+    }
+
+    @Test
     void mapsAllFieldsFromPopulatedEntry() {
         Entry entry = createPopulatedEntry();
         EmblEntryMetadataSource source = new EmblEntryMetadataSource(entry);
