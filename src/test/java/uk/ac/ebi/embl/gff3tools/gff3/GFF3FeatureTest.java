@@ -10,14 +10,12 @@
  */
 package uk.ac.ebi.embl.gff3tools.gff3;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import uk.ac.ebi.embl.gff3tools.TestUtils;
 import uk.ac.ebi.embl.gff3tools.utils.OntologyTerm;
@@ -132,15 +130,5 @@ public class GFF3FeatureTest {
 
         assertTrue(feature.isFivePrimePartial());
         assertTrue(feature.isThreePrimePartial());
-    }
-
-    @Test
-    public void testSetIdSetsTheFieldAndTheIdAttribute() {
-        GFF3Feature feature = TestUtils.createGFF3Feature(null, "CDS", "chr1", 120, 300, "+");
-
-        feature.setId("CDS_chr1_120_300");
-
-        assertEquals(Optional.of("CDS_chr1_120_300"), feature.getId());
-        assertEquals(Optional.of("CDS_chr1_120_300"), feature.getAttribute(GFF3Attributes.ATTRIBUTE_ID));
     }
 }

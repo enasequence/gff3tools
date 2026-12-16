@@ -24,12 +24,8 @@ import lombok.Setter;
 @Getter
 @Setter
 public class GFF3Feature {
-    // Non-Mutable members except id and parentId used in constructor
-    // Id is given to a CDS row without one by CdsIdFix; set it only through setId(String), which
-    // keeps the ID attribute in step
-    @NonNull
-    @Setter(AccessLevel.NONE)
-    Optional<String> id;
+    // Non-Mutable members except parentId used in constructor
+    final Optional<String> id;
     // ParentId could be removed through some fix
     // e.g. GeneAssociatedFeatureRemoval
     @NonNull
@@ -74,16 +70,6 @@ public class GFF3Feature {
     int line = -1;
 
     // Methods
-
-    /**
-     * Sets this feature's {@code ID}: the field {@link #getId()} reads and the {@code ID} attribute
-     * the GFF3 writer writes, together.
-     */
-    public void setId(@NonNull String id) {
-        this.id = Optional.of(id);
-        attributes.put(GFF3Attributes.ATTRIBUTE_ID, new ArrayList<>(List.of(id)));
-    }
-
     public void addChild(GFF3Feature child) {
         children.add(child);
     }
