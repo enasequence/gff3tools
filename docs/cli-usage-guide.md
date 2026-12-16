@@ -217,6 +217,9 @@ A CDS fails when a row's phase is not 0, 1 or 2, when the phase of its 5'-most r
 `codon_start`, or when a later row's phase does not follow from the lengths of the rows before it
 ([2612091438_cds_phase.md](2612091438_cds_phase.md)).
 
+Every `CDS` row needs a non-blank `ID`, and the rows of a joined CDS share one. A row without one
+fails `CDS_ID_MISSING`, in `validation` and in GFF3 → EMBL `conversion`.
+
 ### Writing fixed output
 
 By default `validation` is report-only: it never writes a gff3 file, matching the

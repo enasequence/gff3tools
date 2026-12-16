@@ -46,7 +46,7 @@ public class CdsTranslationValidation {
     /**
      * Runs only when translation was requested, and only for features named {@code CDS}, the ones
      * {@code TranslationFix} translates. A CDS with an {@code exception} attribute, or a pseudo CDS,
-     * is exempt.
+     * is exempt. A CDS without an {@code ID} is skipped, as it's reported by {@link CdsIdValidation}.
      */
     @ValidationMethod(
             rule = PRESENCE_RULE,
@@ -71,12 +71,8 @@ public class CdsTranslationValidation {
 
             String key = translationKey(representative);
             if (key == null) {
-                throw new IllegalStateException(
-                        "Cannot build a translation key for CDS without an ID on accession '%s' at %d-%d"
-                                .formatted(
-                                        representative.accession(),
-                                        representative.getStart(),
-                                        representative.getEnd()));
+                // A CDS without an ID has no translation key; CDS_ID_MISSING reports it.
+                continue;
             }
 
             if (!hasGeneratedTranslation(state.get(key))) {
