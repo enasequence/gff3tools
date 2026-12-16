@@ -20,7 +20,18 @@ import org.junit.jupiter.params.provider.ValueSource;
 class GFF3DirectivesTest {
 
     @ParameterizedTest
-    @ValueSource(strings = {"##gff-version 3", "##gff-version 3.1", "##gff-version 3.1.26"})
+    @ValueSource(
+            strings = {
+                "##gff-version 3",
+                "##gff-version 3.1",
+                "##gff-version 3.1.26",
+                "##gff-version 4",
+                "##gff-version 4.1",
+                "##gff-version 9.9.9",
+                "##gff-version 10",
+                "##gff-version 10.0.0",
+                "##gff-version 2"
+            })
     void validVersions_match(String line) {
         assertTrue(GFF3Directives.VERSION_DIRECTIVE.matcher(line).matches(), line);
     }
@@ -37,7 +48,10 @@ class GFF3DirectivesTest {
                 "##gff-version ",
                 "##gff-version 3.:1.26 ",
                 "##gff-version 3.1.26 ", // trailing whitespace is stripped by the callers, not the regex
-                "#gff-version 3"
+                "#gff-version 3",
+                "##gff-version v3",
+                "##gff-version 3.a",
+                "##gff-version three"
             })
     void invalidVersions_doNotMatch(String line) {
         assertFalse(GFF3Directives.VERSION_DIRECTIVE.matcher(line).matches(), line);

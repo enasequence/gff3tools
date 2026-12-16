@@ -47,6 +47,9 @@ import uk.ac.ebi.embl.gff3tools.merge.MergeException;
 @Slf4j
 public class MergeCommand implements Runnable {
 
+    // Rule: PrintStream.checkError() does not expose the underlying exception, so the cause is unknown.
+    static final String STDOUT_WRITE_FAILED = "Failed to write merged GFF3 to stdout; the output may be incomplete";
+
     @CommandLine.Option(
             names = {"--output", "-o"},
             description = "Output .gff3 or .txt file path, or '-' for stdout.",
@@ -100,6 +103,11 @@ public class MergeCommand implements Runnable {
                 suppressInfoLogs();
                 new Gff3Merger().merge(sources, System.out);
                 System.out.flush();
+                // Rule: System.out is a PrintStream, which swallows IOExceptions (disk full, closed pipe)
+                // and only sets an error flag; check it so a failed write is not reported as success.
+                if (System.out.checkError()) {
+                    throw new WriteException(STDOUT_WRITE_FAILED, new IOException("System.out reported a write error"));
+                }
             } else {
                 mergeToFile(sources, outputPath);
             }

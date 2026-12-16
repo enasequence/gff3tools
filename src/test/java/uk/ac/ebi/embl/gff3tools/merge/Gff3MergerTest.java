@@ -128,10 +128,13 @@ class Gff3MergerTest {
     }
 
     @Test
-    void bareGffVersionWithNoNumberThrowsIOException() {
-        // ##gff-version with no version number is malformed
+    void bareGffVersionWithNoNumber_isAcceptedAndReplaced() throws IOException {
+        // Rule: the input's version line is dropped, so its value is not checked.
         String content = "##gff-version\nseq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n";
-        assertThrows(IOException.class, () -> merge(List.of(source("obj1", content))));
+
+        String merged = merge(List.of(source("obj1", content)));
+
+        assertEquals(GFF3Directives.VERSION_LINE + "seq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n", merged);
     }
 
     @Test
@@ -155,6 +158,31 @@ class Gff3MergerTest {
 
         assertEquals(1, countOccurrences(result, "##gff-version"));
         assertTrue(result.contains("ID=g1"));
+    }
+
+    @Test
+    void leadingCommentsAreDroppedWithoutAffectingFastaOffsets() throws IOException {
+        String body = "# retained comment\nseq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n##FASTA\n>seq1\nACGT\n";
+        String content = "#!processor ENA\r\n# café\n\n# " + "metadata ".repeat(30) + "\n##gff-version 3\n" + body;
+
+        assertEquals(GFF3Directives.VERSION_LINE + body, merge(List.of(source("obj1", content))));
+    }
+
+    @Test
+    void commentsWithoutVersionLine_areASourceFailure() {
+        MergeException failure =
+                assertThrows(MergeException.class, () -> merge(List.of(source("obj1", "#!processor ENA\n# EOF"))));
+
+        assertEquals("Missing ##gff-version directive in obj1", failure.getMessage());
+    }
+
+    @Test
+    void otherDirectiveBeforeVersionLine_isNotSkipped() {
+        String content = "#!processor ENA\n##sequence-region seq1 1 100\n##gff-version 3\n";
+
+        MergeException failure = assertThrows(MergeException.class, () -> merge(List.of(source("obj1", content))));
+
+        assertTrue(failure.getMessage().contains("##sequence-region seq1 1 100"));
     }
 
     // --- sources without a trailing newline ---
@@ -222,12 +250,25 @@ class Gff3MergerTest {
     }
 
     @Test
-    void invalidVersionWithColon_isASourceFailure() {
+    void invalidHeaderErrorShowsUtf8Text() {
+        for (String ending : List.of("\n", "")) {
+            MergeException failure = assertThrows(
+                    MergeException.class, () -> merge(List.of(source("obj1", "é##gff-version 3" + ending))));
+
+            assertEquals(
+                    "Expected a ##gff-version line as first directive in obj1 but found: \"é##gff-version 3\"",
+                    failure.getMessage());
+        }
+    }
+
+    @Test
+    void malformedVersionValue_isAcceptedAndReplaced() throws IOException {
+        // Rule: the input's version line is dropped, so its value is not checked.
         String content = "##gff-version 3.1:.26\nseq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n";
 
-        MergeException e = assertThrows(MergeException.class, () -> merge(List.of(source("obj1", content))));
+        String merged = merge(List.of(source("obj1", content)));
 
-        assertEquals("obj1", e.getObjectId());
+        assertEquals(GFF3Directives.VERSION_LINE + "seq1\t.\tgene\t1\t100\t.\t+\t.\tID=g1\n", merged);
     }
 
     @Test

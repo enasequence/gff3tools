@@ -37,7 +37,7 @@ import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Directives;
  * <p>Rule: {@link Gff3MergeSource#openStream()} is called once per source in pass 1 and once more in
  * pass 2 for sources with FASTA; each call must return the same bytes from the start.
  *
- * <p>Heap use is one 256 KB copy buffer per thread, whatever the size of the sources.
+ * <p>Each merge reuses one 256 KiB copy buffer across both passes, regardless of source size.
  */
 public class Gff3Merger {
 
@@ -46,7 +46,7 @@ public class Gff3Merger {
     private static final byte[] FASTA_MARKER = GFF3Directives.FASTA.getBytes(StandardCharsets.UTF_8);
     private static final int COPY_BUFFER_SIZE = 256 * 1024;
     private static final int MAX_VERSION_LINE = 128;
-    private static final ThreadLocal<byte[]> COPY_BUFFER = ThreadLocal.withInitial(() -> new byte[COPY_BUFFER_SIZE]);
+    private static final String VERSION_LINE_PREFIX = "##gff-version";
 
     /**
      * Merges the given sources into {@code out}. Sources are processed in list order.
@@ -61,7 +61,7 @@ public class Gff3Merger {
         if (sources.isEmpty()) {
             throw new IllegalArgumentException("No GFF3 sources to merge");
         }
-        byte[] buf = COPY_BUFFER.get();
+        byte[] buf = new byte[COPY_BUFFER_SIZE];
         long[] fastaOffsets = new long[sources.size()];
 
         out.write(VERSION_HEADER);
@@ -232,42 +232,58 @@ public class Gff3Merger {
     }
 
     /**
-     * Skips leading blank lines then the {@code ##gff-version} line, returning total bytes
-     * consumed. Throws if the first non-blank line is not a valid {@code ##gff-version 3[.x[.y]]}
-     * directive — merging a file that lacks it would corrupt the output.
+     * Skips leading blank lines and single-{@code #} comments, then the {@code ##gff-version} line,
+     * returning total bytes consumed. Other directives and feature lines before the header are errors.
      *
-     * <p>Rule: a version line is about 20 bytes ({@code ##gff-version 3.1.26}), so a first line
-     * longer than {@link #MAX_VERSION_LINE} bytes cannot be one. Reading stops there and the
-     * source fails, instead of holding a long line (or a file with no newlines) in memory.
+     * <p>Unlike the validation reader, merge does not parse the version value: it replaces the
+     * input header with {@link GFF3Directives#VERSION_LINE}. Merge skips only single-{@code #}
+     * comments so it does not silently discard other directives before the header.
+     *
+     * <p>Rule: lines other than comments are capped at {@link #MAX_VERSION_LINE} bytes while
+     * looking for the header. Long comments are discarded without buffering the rest of the line.
      */
     private long skipVersionLine(InputStream in, String objectId) throws IOException {
         long count = 0;
-        StringBuilder line = new StringBuilder();
+        byte[] line = new byte[MAX_VERSION_LINE];
+        int length = 0;
         int b;
 
         while ((b = read(in, objectId)) != -1) {
             count++;
             if (b == '\n') {
-                String text = line.toString().strip();
-                if (text.isEmpty()) {
-                    line.setLength(0);
+                String text = new String(line, 0, length, StandardCharsets.UTF_8).strip();
+                if (text.isEmpty() || isLeadingComment(line, length)) {
+                    length = 0;
                     continue;
                 }
                 validateVersionDirective(text, objectId);
                 return count;
             }
-            if (line.length() == MAX_VERSION_LINE) {
+            if (length == MAX_VERSION_LINE) {
+                if (isLeadingComment(line, length)) {
+                    while ((b = read(in, objectId)) != -1) {
+                        count++;
+                        if (b == '\n') {
+                            break;
+                        }
+                    }
+                    length = 0;
+                    if (b == -1) {
+                        break;
+                    }
+                    continue;
+                }
                 throw new MergeException(
                         objectId,
-                        "Expected ##gff-version 3[.x[.y]] as first directive in " + objectId
-                                + " but the first line is longer than " + MAX_VERSION_LINE + " bytes");
+                        "Expected a ##gff-version line as first directive in " + objectId
+                                + " but a line is longer than " + MAX_VERSION_LINE + " bytes");
             }
-            line.append((char) b);
+            line[length++] = (byte) b;
         }
 
         // EOF without trailing newline
-        String text = line.toString().strip();
-        if (!text.isEmpty()) {
+        String text = new String(line, 0, length, StandardCharsets.UTF_8).strip();
+        if (!text.isEmpty() && !isLeadingComment(line, length)) {
             validateVersionDirective(text, objectId);
             return count;
         }
@@ -275,12 +291,15 @@ public class Gff3Merger {
         throw new MergeException(objectId, "Missing ##gff-version directive in " + objectId);
     }
 
+    private static boolean isLeadingComment(byte[] line, int length) {
+        return length > 0 && line[0] == '#' && (length == 1 || line[1] != '#');
+    }
+
     private void validateVersionDirective(String text, String objectId) throws IOException {
-        if (!GFF3Directives.VERSION_DIRECTIVE.matcher(text).matches()) {
+        if (!text.startsWith(VERSION_LINE_PREFIX)) {
             throw new MergeException(
                     objectId,
-                    "Expected ##gff-version 3[.x[.y]] as first directive in " + objectId + " but found: \"" + text
-                            + "\"");
+                    "Expected a ##gff-version line as first directive in " + objectId + " but found: \"" + text + "\"");
         }
     }
 

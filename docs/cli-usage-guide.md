@@ -225,6 +225,10 @@ are applied and the resulting gff3 is written out, atomically for a file destina
 Gap generation, which is off in report-only mode, always runs when an output argument is
 given (there is no flag to disable it, matching `conversion`'s FASTA → GFF3 behaviour).
 
+Validation is intended for single-species GFF3 files. `merge` preserves all `##species`
+lines, but when `validation` rewrites the merged file, only the last `##species` line is
+written. Validate files separately by species before merging if you need to keep those lines.
+
 | Output argument | Behaviour |
 |------|------|
 | _(absent)_ | Report-only (default); no gff3 is written |
@@ -485,13 +489,19 @@ uses little memory whatever the file size (one 256 KB buffer; a few GB merge wit
 
 ### Input rules
 
-The merge only checks what it needs to produce a well-formed file. To check the contents, run
-`validation` on the merged output.
+The merge only checks what it needs to produce a well-formed file. To check the contents without
+rewriting them, run `validation` on the merged output without an output argument.
+
+**Merging different species:** `merge` preserves all `##species` lines, but
+[validation with fixed output](#writing-fixed-output) keeps only the last one. If you need fixed
+output for multiple species, validate each species separately before merging.
 
 | Input | Result |
 |-------|--------|
-| First non-blank line is not `##gff-version 3[.x[.y]]` | Fails (exit code `10`) |
-| First line longer than 128 bytes (e.g. a binary file, or a file without newlines) | Fails after reading 128 bytes (exit code `10`) |
+| Blank lines or single-`#` comments (e.g. `#!processor ENA`) before `##gff-version` | Skipped; comments after the header are copied |
+| After any leading blanks and comments, the first line is `##gff-version` | Accepted regardless of version value; the output gets its own `##gff-version 3.1.26` header |
+| A feature line or another `##` directive appears before `##gff-version`, or the header is missing | Fails (exit code `10`) |
+| A non-comment line longer than 128 bytes while looking for the header | Fails (exit code `10`) |
 | A line starting with `>` before any `##FASTA` line | Fails (exit code `10`); copying it would put sequences among the annotations |
 | `##FASTA` with trailing spaces | Accepted; the output has a clean `##FASTA` line |
 | A file that does not end with a newline | A newline is added, so lines from two files are never joined |
@@ -505,6 +515,7 @@ The merge only checks what it needs to produce a well-formed file. To check the 
 | No `.gff3` or `.gff3.gz` files in `--input-dir` | Fails (exit code `2`): `No .gff3 or .gff3.gz files found in <dir>` |
 | No inputs, or both `--input-dir` and file paths | Fails (exit code `2`) |
 | The output cannot be written (e.g. disk full, no permission) | Fails (exit code `11`) |
+| Writing to stdout (`-o -`) fails (e.g. disk full on the redirect target, or the receiving program exits early) | Fails (exit code `11`): `Failed to write merged GFF3 to stdout; the output may be incomplete`. The cause is not reported, because Java's stdout stream does not keep it |
 
 Notes:
 

@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -23,10 +24,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import picocli.CommandLine;
+import uk.ac.ebi.embl.gff3tools.exception.WriteException;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Directives;
 
 /** The exit codes {@code merge} returns, run through picocli the way {@link Main} runs it. */
 class MergeCommandTest {
@@ -132,6 +138,16 @@ class MergeCommandTest {
     }
 
     @Test
+    void truncatedGzipHeader_exitsWithReadError() throws IOException {
+        Path truncated = Files.write(tempDir.resolve("truncated.gff3.gz"), new byte[] {0x1f, (byte) 0x8b});
+
+        int exitCode = merge("-o", output.toString(), first.toString(), truncated.toString());
+
+        assertEquals(CLIExitCode.READ_ERROR.asInt(), exitCode);
+        assertFalse(Files.exists(output));
+    }
+
+    @Test
     void inputWithoutVersionHeader_exitsWithReadError() throws IOException {
         Path noHeader = gff3("no-header.gff3", "seq3\t.\tgene\t1\t10\t.\t+\t.\tID=g3\n");
 
@@ -139,6 +155,21 @@ class MergeCommandTest {
 
         assertEquals(CLIExitCode.READ_ERROR.asInt(), exitCode);
         assertFalse(Files.exists(output), "no output is written for a bad input");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"##gff-version 9.9.9", "##gff-version 2", "##gff-version v3", "##gff-version"})
+    void inputWithAnyGffVersionValue_isMerged_underOurOwnHeader(String versionLine) throws IOException {
+        Path other = gff3("other.gff3", versionLine + "\nseq3\t.\tgene\t1\t10\t.\t+\t.\tID=g3\n");
+
+        int exitCode = merge("-o", output.toString(), first.toString(), other.toString());
+
+        assertEquals(0, exitCode);
+        String merged = Files.readString(output);
+        assertTrue(merged.startsWith(GFF3Directives.VERSION_LINE), merged);
+        assertFalse(merged.contains(versionLine + "\n"), "the input's own version line is dropped: " + merged);
+        assertTrue(merged.contains("ID=g1"), merged);
+        assertTrue(merged.contains("ID=g3"), merged);
     }
 
     @Test
@@ -322,6 +353,52 @@ class MergeCommandTest {
         String merged = captured.toString(StandardCharsets.UTF_8);
         assertTrue(merged.contains("ID=g1"), merged);
         assertTrue(merged.contains("ID=g2"), merged);
+    }
+
+    @Test
+    void dashOutput_whenStdoutFails_exitsWithWriteError() {
+        // A PrintStream swallows IOExceptions (e.g. disk full, closed pipe) and only sets its error flag.
+        OutputStream failing = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("No space left on device");
+            }
+        };
+        PrintStream originalOut = System.out;
+        System.setOut(new PrintStream(failing, true, StandardCharsets.UTF_8));
+        int exitCode;
+        try {
+            exitCode = merge("-o", "-", first.toString(), second.toString());
+        } finally {
+            System.setOut(originalOut);
+        }
+
+        assertEquals(CLIExitCode.WRITE_ERROR.asInt(), exitCode);
+    }
+
+    @Test
+    void dashOutput_whenStdoutFails_reportsThatTheOutputIsIncomplete() {
+        OutputStream failing = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("No space left on device");
+            }
+        };
+        MergeCommand command = new MergeCommand();
+        command.outputPath = Path.of("-");
+        command.inputPaths = List.of(first, second);
+
+        PrintStream originalOut = System.out;
+        System.setOut(new PrintStream(failing, true, StandardCharsets.UTF_8));
+        RuntimeException thrown;
+        try {
+            thrown = assertThrows(RuntimeException.class, command::run);
+        } finally {
+            System.setOut(originalOut);
+        }
+
+        WriteException cause = assertInstanceOf(WriteException.class, thrown.getCause());
+        assertEquals(MergeCommand.STDOUT_WRITE_FAILED, cause.getMessage());
     }
 
     // --- number of GFF3 files: merging needs at least two ---

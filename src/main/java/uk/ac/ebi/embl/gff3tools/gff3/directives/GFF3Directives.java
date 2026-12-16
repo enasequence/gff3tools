@@ -15,8 +15,8 @@ import java.util.regex.Pattern;
 public final class GFF3Directives {
 
     /**
-     * Matches a valid {@code ##gff-version} directive line, e.g. {@code ##gff-version 3.1.26}.
-     * Accepts major-only ({@code 3}), major.minor ({@code 3.1}), or major.minor.patch ({@code 3.1.26}).
+     * Matches a {@code ##gff-version} line with a numeric version: {@code 3}, {@code 3.1} or {@code 3.1.26}.
+     * Any number is accepted. Groups: {@code version}, {@code major}, {@code minor}, {@code patch}.
      */
     public static final Pattern VERSION_DIRECTIVE =
             Pattern.compile("^##gff-version (?<version>(?<major>[0-9]+)(\\.(?<minor>[0-9]+)(\\.(?<patch>[0-9]+))?)?)$");

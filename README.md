@@ -57,8 +57,10 @@ java -jar gff3tools-*-all.jar merge -o merged.gff3 --input-dir ./analysis/
 `merge` needs at least two `.gff3` or `.gff3.gz` files; with fewer, or with any other file type (e.g. `.zip`),
 it fails with exit code `2`. The output must be a `.gff3` or `.txt` file, or `-` (stdout); any other name fails
 with exit code `2`. It streams the files and does not validate their contents; it fails with exit code `10` if
-a file has no `##gff-version` header, has a `>` sequence line before `##FASTA`, or is a truncated gzip
-file. See [`merge`](docs/cli-usage-guide.md#merge--merge-gff3-files-into-one) in the CLI Usage Guide.
+a file does not start with a `##gff-version` line after skipping leading blanks and single-`#` comments,
+has a `>` sequence line before `##FASTA`, or is a truncated gzip file. It fails with exit code `11` if the
+output (including stdout) cannot be written. See [`merge`](docs/cli-usage-guide.md#merge--merge-gff3-files-into-one)
+in the CLI Usage Guide.
 
 For the full reference — all subcommands, options, and workflows — see the **[CLI Usage Guide](docs/cli-usage-guide.md)**.
 

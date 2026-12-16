@@ -14,7 +14,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.zip.GZIPInputStream;
 import uk.ac.ebi.embl.gff3tools.exception.NonExistingFile;
 import uk.ac.ebi.embl.gff3tools.exception.ReadException;
 import uk.ac.ebi.embl.gff3tools.utils.GzipUtils;
@@ -51,7 +50,8 @@ public class LocalFileMergeSource implements Gff3MergeSource {
         } catch (NonExistingFile | ReadException e) {
             throw ReadException.wrapAsIOException(e);
         }
+
         InputStream in = Files.newInputStream(gff3Path);
-        return gzipped ? new GZIPInputStream(in) : in;
+        return gzipped ? GzipUtils.openGzipStream(in) : in;
     }
 }
