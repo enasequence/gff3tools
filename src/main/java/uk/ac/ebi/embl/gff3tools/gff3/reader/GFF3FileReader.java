@@ -147,7 +147,14 @@ public class GFF3FileReader implements AutoCloseable {
                 // Skip comment
                 continue;
             } else if (TRANSLATION_ID_PATTERN.matcher(line).matches()) {
-                return null;
+                // FASTA records need a ##FASTA line before them. Either way they end the
+                // annotations, so the one being read is still returned below.
+                validationEngine.handleSyntacticError(
+                        new FastaDirectiveMissingException(
+                                lineCount,
+                                "Protein sequences start on this line without a ##FASTA line before them; add ##FASTA above the first \">\" line"));
+                fastaReached = true;
+                break;
             } else {
                 validationEngine.handleSyntacticError(
                         new InvalidGFF3RecordException(lineCount, "Invalid gff3 record \"" + line + "\""));
@@ -214,6 +221,8 @@ public class GFF3FileReader implements AutoCloseable {
                 validationEngine.releaseSequence(previousAnnotation.getAccession());
             }
 
+            // End-of-file rules, on the line where reading stopped: the ##FASTA line or the last one.
+            validationEngine.validate(new GFF3FileSummary(processedAccessions), lineCount);
             validationEngine.executeExits();
             failIfFastaUnreadableUnreported();
         } catch (IOException e) {

@@ -784,4 +784,80 @@ public class ValidationCommandTest {
             assertFalse(Files.exists(outputFile), rules + ": no output is written for a failed read");
         }
     }
+
+    @Test
+    void validation_fastaWithoutDirective_failsOrWarnsAndKeepsTheCds() throws Exception {
+        Path gff3 = tempDir.resolve("input.gff3");
+        Files.writeString(
+                gff3,
+                """
+                ##gff-version 3
+                ##sequence-region seq1 1 100
+                ##sequence-region seq2 1 100
+                seq1\t.\tCDS\t1\t93\t.\t+\t0\tID=cds1
+                seq2\t.\tCDS\t1\t93\t.\t+\t0\tID=cds2
+                >seq1|cds1
+                MKFGP
+                >seq2|cds2
+                MSEQ
+                """);
+        Path outputFile = tempDir.resolve("output.gff3");
+
+        assertEquals(
+                20,
+                executeValidation("validation", gff3.toString(), outputFile.toString()),
+                "a missing ##FASTA line fails validation");
+        assertFalse(Files.exists(outputFile), "no output is written for a failed validation");
+
+        assertEquals(
+                0,
+                executeValidation(
+                        "validation",
+                        "--rules",
+                        "GFF3_FASTA_DIRECTIVE_MISSING:WARN",
+                        gff3.toString(),
+                        outputFile.toString()),
+                "at WARN the file passes");
+        String content = Files.readString(outputFile);
+        // seq2 is the annotation still being read when the first '>' line is reached.
+        assertEquals(
+                List.of("seq1", "seq2"),
+                content.lines()
+                        .filter(line -> line.contains("\tCDS\t"))
+                        .map(line -> line.split("\t")[0])
+                        .toList(),
+                "both annotations are read, the last one too: " + content);
+        assertTrue(
+                content.contains("##FASTA\n>seq1|cds1\nMKFGP\n>seq2|cds2\nMSEQ"),
+                "their proteins are written after a ##FASTA line: " + content);
+    }
+
+    // ---tests for warnings from end-of-file validations
+
+    @Test
+    void validation_bothRulesWarn_warningsAreCountedInTheSummary() throws Exception {
+        Path gff3 = writeCdsGff3(tempDir, "", ">seq1|cds1\nMKV\n>seq9|cds1\nMKV\n>nopipeheader\nMKV\n");
+
+        PrintStream originalErr = System.err;
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        // "-" writes the GFF3 to stdout and the summary to stderr.
+        System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        try {
+            int exitCode = executeValidation(
+                    "validation",
+                    "--rules",
+                    "FASTA_TRANSLATION_WITHOUT_ANNOTATION:WARN,FASTA_TRANSLATION_HEADER_INVALID:WARN",
+                    gff3.toString(),
+                    "-");
+
+            assertEquals(0, exitCode);
+            String stderr = captured.toString(StandardCharsets.UTF_8);
+            assertTrue(stderr.contains("The file passed validations with 2 warnings"), stderr);
+        } finally {
+            System.setErr(originalErr);
+            System.setOut(originalOut);
+        }
+    }
 }
