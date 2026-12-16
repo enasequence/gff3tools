@@ -831,4 +831,33 @@ public class ValidationCommandTest {
                 content.contains("##FASTA\n>seq1|cds1\nMKFGP\n>seq2|cds2\nMSEQ"),
                 "their proteins are written after a ##FASTA line: " + content);
     }
+
+    // ---tests for warnings from end-of-file validations
+
+    @Test
+    void validation_bothRulesWarn_warningsAreCountedInTheSummary() throws Exception {
+        Path gff3 = writeCdsGff3(tempDir, "", ">seq1|cds1\nMKV\n>seq9|cds1\nMKV\n>nopipeheader\nMKV\n");
+
+        PrintStream originalErr = System.err;
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        // "-" writes the GFF3 to stdout and the summary to stderr.
+        System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        try {
+            int exitCode = executeValidation(
+                    "validation",
+                    "--rules",
+                    "FASTA_TRANSLATION_WITHOUT_ANNOTATION:WARN,FASTA_TRANSLATION_HEADER_INVALID:WARN",
+                    gff3.toString(),
+                    "-");
+
+            assertEquals(0, exitCode);
+            String stderr = captured.toString(StandardCharsets.UTF_8);
+            assertTrue(stderr.contains("The file passed validations with 2 warnings"), stderr);
+        } finally {
+            System.setErr(originalErr);
+            System.setOut(originalOut);
+        }
+    }
 }
