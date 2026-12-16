@@ -14,6 +14,8 @@ import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -28,9 +30,21 @@ import uk.ac.ebi.embl.gff3tools.gff3.*;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterEntryJsonWriter;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadata;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadataProvider;
+import uk.ac.ebi.embl.gff3tools.metrics.Gff3Metrics;
+import uk.ac.ebi.embl.gff3tools.metrics.MetricsCollector;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationContext;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationEngine;
 
+/**
+ * Converts an EMBL flat file to GFF3, one annotation per entry.
+ *
+ * <p>Two options are available to library callers only; the CLI leaves both off:
+ * <ul>
+ *   <li>{@link #skipEmptyAnnotations()} leaves out entries without features;
+ *   <li>{@link #collectMetrics()} counts the features of the annotations written, read back with
+ *       {@link #getMetrics()}.
+ * </ul>
+ */
 public class FFToGff3Converter implements Converter {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(FFToGff3Converter.class);
@@ -38,6 +52,9 @@ public class FFToGff3Converter implements Converter {
     private final ValidationEngine validationEngine;
     private final Path masterOutputPath;
     private final Consumer<MasterMetadata> masterSink;
+    private boolean skipEmptyAnnotations;
+    private MetricsCollector metrics;
+    private List<String> skippedEmptyAnnotations = List.of();
 
     public FFToGff3Converter(ValidationEngine validationEngine) {
         this(validationEngine, (Path) null);
@@ -65,15 +82,60 @@ public class FFToGff3Converter implements Converter {
         this.masterSink = masterSink;
     }
 
+    /**
+     * Leaves out of the output every entry that has no features once converted and validated, such
+     * as an entry with only a source feature. A circular entry always keeps its generated {@code
+     * region} landmark, so it is never left out. The accessions left out are available from {@link
+     * #getSkippedEmptyAnnotations()} after {@link #convert}.
+     *
+     * @return this converter
+     */
+    public FFToGff3Converter skipEmptyAnnotations() {
+        this.skipEmptyAnnotations = true;
+        return this;
+    }
+
+    /**
+     * Collects metrics for the annotations this converter writes: with {@link
+     * #skipEmptyAnnotations()}, skipped entries are not counted. Read them with {@link
+     * #getMetrics()} after {@link #convert}. This is separate from any collector attached to the
+     * validation engine, which still sees every entry.
+     *
+     * @return this converter
+     */
+    public FFToGff3Converter collectMetrics() {
+        if (metrics == null) {
+            metrics = new MetricsCollector();
+        }
+        return this;
+    }
+
+    /**
+     * The metrics of the annotations written so far, or empty unless {@link #collectMetrics()} was
+     * called. The GFF3 spec is the version written into the output.
+     */
+    public Optional<Gff3Metrics> getMetrics() {
+        return Optional.ofNullable(metrics).map(MetricsCollector::snapshot);
+    }
+
+    /**
+     * The accessions of the entries the last {@link #convert} left out for having no features, in
+     * input order; always empty unless {@link #skipEmptyAnnotations()} was called.
+     */
+    public List<String> getSkippedEmptyAnnotations() {
+        return skippedEmptyAnnotations;
+    }
+
     public void convert(BufferedReader reader, BufferedWriter writer)
             throws ReadException, WriteException, ValidationException {
 
         EmblEntryReader entryReader =
                 new EmblEntryReader(reader, EmblEntryReader.Format.EMBL_FORMAT, "embl_reader", getReaderOptions());
 
-        GFF3FileFactory fftogff3 = new GFF3FileFactory(validationEngine);
+        GFF3FileFactory fftogff3 = new GFF3FileFactory(validationEngine, skipEmptyAnnotations, metrics);
         AtomicReference<MasterMetadata> firstEntryMaster = new AtomicReference<>();
         GFF3File file = fftogff3.from(entryReader, resolveMasterMetadata(), firstEntryObserver(firstEntryMaster));
+        skippedEmptyAnnotations = fftogff3.getSkippedEmptyAnnotations();
         file.writeGFF3String(writer);
 
         // Check for collected errors at end of processing
