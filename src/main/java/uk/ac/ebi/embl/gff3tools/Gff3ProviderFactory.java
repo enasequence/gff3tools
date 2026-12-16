@@ -161,6 +161,10 @@ public final class Gff3ProviderFactory {
                     new EmblEntryReader(reader, EmblEntryReader.Format.EMBL_FORMAT, "master_reader", readerOptions);
             Entry masterEntry = null;
             while (entryReader.read() != null && entryReader.isEntry()) {
+                if (masterEntry != null) {
+                    throw new CLIException(
+                            "Multiple entries found in --master-entry EMBL file; expected exactly one: " + path);
+                }
                 masterEntry = entryReader.getEntry();
             }
             if (masterEntry == null) {

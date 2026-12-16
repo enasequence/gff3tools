@@ -101,7 +101,13 @@ class EmblMasterConversionTest {
                         "DR   ENA; ERR1234567."));
         String embl = convert(master);
         List<String> dr = embl.lines().filter(l -> l.startsWith("DR   ")).toList();
-        assertEquals(List.of("DR   BioSample; SAMEA4599121.", "DR   ENA; ERR1234567."), dr);
+        assertEquals(
+                List.of(
+                        "DR   ENA; CAXMMS010000000; SET.",
+                        "DR   ENA; CAXMMS000000000; SET.",
+                        "DR   BioSample; SAMEA4599121.",
+                        "DR   ENA; ERR1234567."),
+                dr);
     }
 
     @Test
