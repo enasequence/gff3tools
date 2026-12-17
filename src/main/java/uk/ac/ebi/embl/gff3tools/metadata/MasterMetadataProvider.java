@@ -70,4 +70,21 @@ public class MasterMetadataProvider implements ContextProvider<MasterMetadataPro
         }
         return Optional.empty();
     }
+
+    /**
+     * Returns metadata for a sequence known by several seqIds, most specific first (e.g. a
+     * versioned accession, then the bare accession). Each source is asked for every seqId before
+     * the next source is consulted, so source priority is the same as for a single seqId.
+     */
+    public Optional<MasterMetadata> getMetadata(List<String> seqIds) {
+        for (MasterMetadataSource source : sources) {
+            for (String seqId : seqIds) {
+                Optional<MasterMetadata> opt = source.getMetadata(seqId);
+                if (opt.isPresent()) {
+                    return opt;
+                }
+            }
+        }
+        return Optional.empty();
+    }
 }

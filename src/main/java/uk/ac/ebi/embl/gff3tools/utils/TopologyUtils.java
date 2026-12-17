@@ -10,6 +10,7 @@
  */
 package uk.ac.ebi.embl.gff3tools.utils;
 
+import java.util.List;
 import java.util.Optional;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadata;
 import uk.ac.ebi.embl.gff3tools.metadata.MasterMetadataProvider;
@@ -31,6 +32,43 @@ public class TopologyUtils {
         return flatfileTopology(accession, context)
                 .or(() -> headerTopology(accession, context))
                 .or(() -> masterTopology(accession, context));
+    }
+
+    /**
+     * {@link #resolveTopology(String, ValidationContext)} over several keys for the same sequence,
+     * most specific first. Each source is tried with every key before moving to the next source, so
+     * source precedence is the same as for a single key.
+     */
+    public static Optional<ControlledVocabularyUtils.Topology> resolveTopology(
+            List<String> accessions, ValidationContext context) {
+        return accessions.stream()
+                .map(a -> flatfileTopology(a, context))
+                .flatMap(Optional::stream)
+                .findFirst()
+                .or(() -> headerTopology(accessions, context))
+                .or(() -> masterTopology(accessions, context));
+    }
+
+    private static Optional<ControlledVocabularyUtils.Topology> masterTopology(
+            List<String> accessions, ValidationContext context) {
+        if (!context.contains(MasterMetadataProvider.class)) {
+            return Optional.empty();
+        }
+        return context.get(MasterMetadataProvider.class)
+                .getMetadata(accessions)
+                .map(MasterMetadata::getTopology)
+                .flatMap(TopologyUtils::toTopology);
+    }
+
+    private static Optional<ControlledVocabularyUtils.Topology> headerTopology(
+            List<String> accessions, ValidationContext context) {
+        if (!context.contains(FastaHeaderProvider.class)) {
+            return Optional.empty();
+        }
+        return context.get(FastaHeaderProvider.class)
+                .getHeader(accessions)
+                .map(FastaHeader::getTopology)
+                .flatMap(TopologyUtils::toTopology);
     }
 
     /** Circular only when declared so ({@link #resolveTopology}). */
