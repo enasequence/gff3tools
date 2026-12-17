@@ -403,11 +403,14 @@ public class GFF3Mapper {
                     sequenceRegion != null ? sequenceRegion.accessionId() : "unknown");
             return;
         }
+        String seqId = sequenceRegion.lookupIds().stream()
+                .filter(sequenceLookup::hasSequence)
+                .findFirst()
+                .orElse(sequenceRegion.accessionId());
         try {
-            String nucleotides = sequenceLookup.getSequenceSlice(
-                    sequenceRegion.accessionId(), sequenceRegion.start(), sequenceRegion.end());
+            String nucleotides = sequenceLookup.getSequenceSlice(seqId, sequenceRegion.start(), sequenceRegion.end());
             if (nucleotides == null || nucleotides.isEmpty()) {
-                throw new ReadException("No sequence data returned for '" + sequenceRegion.accessionId() + "'");
+                throw new ReadException("No sequence data returned for '" + seqId + "'");
             }
             // Convert to lowercase bytes in a single pass to avoid an intermediate
             // String allocation from toLowerCase() (saves ~2N bytes of peak memory).
@@ -421,7 +424,7 @@ public class GFF3Mapper {
             throw e;
         } catch (Exception e) {
             throw new ReadException(
-                    "Failed to retrieve sequence for '" + sequenceRegion.accessionId() + "': " + e.getMessage(),
+                    "Failed to retrieve sequence for '" + seqId + "': " + e.getMessage(),
                     ReadException.wrapAsIOException(e));
         }
     }
@@ -450,7 +453,7 @@ public class GFF3Mapper {
             return;
         }
 
-        Optional<FastaHeader> opt = headerProvider.getHeader(sequenceRegion.accessionId());
+        Optional<FastaHeader> opt = headerProvider.getHeader(sequenceRegion.lookupIds());
         if (opt.isEmpty()) {
             return;
         }
@@ -489,7 +492,7 @@ public class GFF3Mapper {
         if (sequenceRegion == null) {
             return;
         }
-        TopologyUtils.resolveTopology(sequenceRegion.accessionId(), context)
+        TopologyUtils.resolveTopology(sequenceRegion.lookupIds(), context)
                 .map(topology -> topology == ControlledVocabularyUtils.Topology.CIRCULAR
                         ? Sequence.Topology.CIRCULAR
                         : Sequence.Topology.LINEAR)

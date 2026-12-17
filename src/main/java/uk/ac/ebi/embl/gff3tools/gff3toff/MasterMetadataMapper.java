@@ -59,10 +59,10 @@ final class MasterMetadataMapper {
             return List.of();
         }
 
-        String seqId = sequenceRegion.accessionId();
-        Optional<MasterMetadata> opt = metadataProvider.getMetadata(seqId);
+        Optional<MasterMetadata> opt = metadataProvider.getMetadata(sequenceRegion.lookupIds());
         if (opt.isEmpty()) {
-            LOGGER.debug("No master metadata found for seqId '{}'; skipping metadata mapping", seqId);
+            LOGGER.debug(
+                    "No master metadata found for seqId '{}'; skipping metadata mapping", sequenceRegion.accession());
             return List.of();
         }
 

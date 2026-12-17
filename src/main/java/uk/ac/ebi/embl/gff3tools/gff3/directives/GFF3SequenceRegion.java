@@ -12,6 +12,7 @@ package uk.ac.ebi.embl.gff3tools.gff3.directives;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.util.List;
 import java.util.Optional;
 import uk.ac.ebi.embl.gff3tools.exception.WriteException;
 import uk.ac.ebi.embl.gff3tools.gff3.IGFF3Feature;
@@ -22,6 +23,15 @@ public record GFF3SequenceRegion(String accessionId, Optional<Integer> accession
     public String accession() {
         String versionSuffix = accessionVersion().map(v -> "." + v).orElse("");
         return accessionId + versionSuffix;
+    }
+
+    /**
+     * Keys to look this region up by in sequence, header, topology and master sources, most specific
+     * first: the versioned accession, then the bare accession when a version is present. Sources keyed
+     * by the bare accession keep resolving through the fallback.
+     */
+    public List<String> lookupIds() {
+        return accessionVersion().isPresent() ? List.of(accession(), accessionId) : List.of(accessionId);
     }
 
     @Override

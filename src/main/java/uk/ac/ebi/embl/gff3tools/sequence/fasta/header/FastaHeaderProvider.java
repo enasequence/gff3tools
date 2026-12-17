@@ -37,7 +37,10 @@ public class FastaHeaderProvider implements ContextProvider<FastaHeaderProvider>
 
     // Holds the same FastaHeader instance the source returned, so in-place edits
     // (e.g. FASTA_HEADER_VALUE_NORMALISATION) stay visible to later lookups.
-    private final Map<String, Optional<FastaHeader>> headerCache;
+    private final Map<String, Resolved> headerCache;
+
+    /** A cached lookup: the header and the index of the source that supplied it (-1 on a miss). */
+    private record Resolved(int sourceIndex, Optional<FastaHeader> header) {}
 
     public FastaHeaderProvider() {
         this.sources = new ArrayList<>();
@@ -89,16 +92,41 @@ public class FastaHeaderProvider implements ContextProvider<FastaHeaderProvider>
         if (!hasSources()) {
             return Optional.empty();
         }
+        return resolved(seqId).header();
+    }
+
+    /**
+     * Returns the header for a sequence known by several seqIds, most specific first (e.g. a
+     * versioned accession, then the bare accession). Source priority still decides: the
+     * highest-priority source that knows any of the seqIds wins, and within that source the
+     * earliest seqId wins. A low-priority catch-all source therefore cannot shadow a
+     * higher-priority source that only knows a later seqId.
+     */
+    public Optional<FastaHeader> getHeader(List<String> seqIds) {
+        if (!hasSources()) {
+            return Optional.empty();
+        }
+        Resolved best = null;
+        for (String seqId : seqIds) {
+            Resolved candidate = resolved(seqId);
+            if (candidate.header().isPresent() && (best == null || candidate.sourceIndex() < best.sourceIndex())) {
+                best = candidate;
+            }
+        }
+        return best == null ? Optional.empty() : best.header();
+    }
+
+    private Resolved resolved(String seqId) {
         return headerCache.computeIfAbsent(seqId, this::resolveHeader);
     }
 
-    private Optional<FastaHeader> resolveHeader(String seqId) {
-        for (FastaHeaderSource source : sources) {
-            Optional<FastaHeader> header = source.getHeader(seqId);
+    private Resolved resolveHeader(String seqId) {
+        for (int i = 0; i < sources.size(); i++) {
+            Optional<FastaHeader> header = sources.get(i).getHeader(seqId);
             if (header.isPresent()) {
-                return header;
+                return new Resolved(i, header);
             }
         }
-        return Optional.empty();
+        return new Resolved(-1, Optional.empty());
     }
 }
