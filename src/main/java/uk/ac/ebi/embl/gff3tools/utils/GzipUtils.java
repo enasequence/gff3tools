@@ -10,6 +10,7 @@
  */
 package uk.ac.ebi.embl.gff3tools.utils;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -25,6 +26,7 @@ public final class GzipUtils {
 
     private static final int GZIP_MAGIC_BYTE1 = 0x1f;
     private static final int GZIP_MAGIC_BYTE2 = 0x8b;
+    private static final int GZIP_BUFFER_SIZE = 64 * 1024;
 
     private GzipUtils() {}
 
@@ -38,6 +40,25 @@ public final class GzipUtils {
             throw new NonExistingFile("The file does not exist: " + path, e);
         } catch (IOException e) {
             throw new ReadException("Error checking file format: " + path, e);
+        }
+    }
+
+    /**
+     * Wraps the raw stream in a gzip decompression stream.
+     * Transfers ownership to the returned stream on success, or closes the raw stream if initialization fails.
+     */
+    public static InputStream openGzipStream(InputStream raw) throws IOException {
+        try {
+            return new GZIPInputStream(raw, GZIP_BUFFER_SIZE);
+        } catch (IOException e) {
+            IOException failure = new IOException(
+                    e instanceof EOFException ? "Truncated gzip header" : "Failed to read gzip header", e);
+            try {
+                raw.close();
+            } catch (IOException closeError) {
+                failure.addSuppressed(closeError);
+            }
+            throw failure;
         }
     }
 
