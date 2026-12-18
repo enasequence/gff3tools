@@ -1,3 +1,4 @@
 ##gff-version 3.1.26
+#!insdc-gff-version 0.5.1-ena
 ##sequence-region TEST01.1 1 9430
 TEST01.1	.	C_D_box_snoRNA	160	6865	.	+	.	ID=C_D_box_snoRNA;ncRNA_class=snoRNA;note=C_D_box_snoRNA;

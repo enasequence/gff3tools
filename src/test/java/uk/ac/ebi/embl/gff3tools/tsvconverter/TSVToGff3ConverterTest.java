@@ -28,6 +28,7 @@ import uk.ac.ebi.embl.fastareader.api.SequenceFormatReaderFactory;
 import uk.ac.ebi.embl.gff3tools.exception.ReadException;
 import uk.ac.ebi.embl.gff3tools.exception.ValidationException;
 import uk.ac.ebi.embl.gff3tools.exception.WriteException;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Header;
 import uk.ac.ebi.embl.gff3tools.sequence.fasta.header.utils.JsonHeaderParser;
 import uk.ac.ebi.embl.gff3tools.utils.SourceFeatureDTO;
 import uk.ac.ebi.embl.gff3tools.utils.SourceFeatureUtils;
@@ -95,7 +96,12 @@ public class TSVToGff3ConverterTest {
                         () -> assertTrue(Files.size(outputFasta) > 0, "FASTA output file should not be empty"));
 
                 String gff3Content = Files.readString(outputGff3);
-                assertTrue(gff3Content.contains("##gff-version"), "GFF3 should have version header");
+                assertEquals(
+                        List.of(
+                                "##gff-version " + GFF3Header.DEFAULT_VERSION,
+                                "#!insdc-gff-version " + GFF3Header.INSDC_GFF_VERSION),
+                        gff3Content.lines().limit(2).toList(),
+                        "GFF3 should start with the version and INSDC version lines: " + file);
 
             } finally {
                 Files.deleteIfExists(outputGff3);

@@ -1,4 +1,5 @@
 ##gff-version 3.1.26
+#!insdc-gff-version 0.5.1-ena
 ##species https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?name=Homo sapiens
 ##sequence-region 1.1 1 102
 1.1	.	CDS	1	102	.	+	0	ID=CDS_BRCA1;gene=BRCA1;product=breast cancer type 1 susceptibility protein;transl_table=1;

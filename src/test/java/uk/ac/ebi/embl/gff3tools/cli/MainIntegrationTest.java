@@ -10,6 +10,7 @@
  */
 package uk.ac.ebi.embl.gff3tools.cli;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.any;
@@ -21,11 +22,14 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.stubbing.Answer;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Header;
 
 public class MainIntegrationTest {
 
@@ -339,5 +343,66 @@ public class MainIntegrationTest {
         } finally {
             Files.deleteIfExists(outputGff3);
         }
+    }
+
+    // Every conversion to GFF3 runs validations, so it writes the current INSDC version (TTENA-353)
+
+    private static final List<String> VALIDATED_HEADER = List.of(
+            "##gff-version " + GFF3Header.DEFAULT_VERSION, "#!insdc-gff-version " + GFF3Header.INSDC_GFF_VERSION);
+
+    /** Runs {@code conversion} with {@code options}, then input and a temp output; returns its first two lines. */
+    private static List<String> firstTwoLinesOfConversion(Path inputFile, String... options) throws IOException {
+        Path outputGff3 = Files.createTempFile("output", ".gff3");
+        List<String> args = new ArrayList<>();
+        args.add("conversion");
+        args.addAll(List.of(options));
+        args.add(inputFile.toString());
+        args.add(outputGff3.toString());
+
+        try (MockedStatic<Main> mock = mockStatic(Main.class)) {
+            mock.when(() -> Main.main(any())).thenCallRealMethod();
+            mock.when(() -> Main.exit(anyInt())).thenAnswer((Answer<Void>) i -> null);
+            Main.main(args.toArray(String[]::new));
+
+            mock.verify(() -> Main.exit(0));
+            return Files.readString(outputGff3).lines().limit(2).toList();
+        } finally {
+            Files.deleteIfExists(outputGff3);
+        }
+    }
+
+    @Test
+    void emblToGff3_writesInsdcVersionOnLineTwo() throws IOException {
+        assertEquals(
+                VALIDATED_HEADER,
+                firstTwoLinesOfConversion(
+                        Path.of("src/test/resources/fftogff3_rules/reduced/contig-reduced.embl"),
+                        "-f",
+                        "embl",
+                        "-t",
+                        "gff3"));
+    }
+
+    @Test
+    void tsvToGff3_writesInsdcVersionOnLineTwo() throws IOException {
+        assertEquals(
+                VALIDATED_HEADER,
+                firstTwoLinesOfConversion(
+                        Path.of("src/test/resources/tsvtogff3/its-two-entries.tsv"), "-f", "tsv", "-t", "gff3"));
+    }
+
+    @Test
+    void fastaToGff3_writesInsdcVersionOnLineTwo() throws IOException {
+        // the fixture is short and N-heavy; those rules are not what this test is about
+        assertEquals(
+                VALIDATED_HEADER,
+                firstTwoLinesOfConversion(
+                        Path.of("src/test/resources/fasta_to_gff3/single_sequence.fasta"),
+                        "--rules",
+                        "SEQUENCE_TOO_SHORT:OFF,GAP_BASES_PERCENTAGE:OFF",
+                        "-f",
+                        "fasta",
+                        "-t",
+                        "gff3"));
     }
 }

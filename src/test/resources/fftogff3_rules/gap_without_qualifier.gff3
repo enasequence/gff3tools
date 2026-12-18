@@ -1,3 +1,4 @@
 ##gff-version 3.1.26
+#!insdc-gff-version 0.5.1-ena
 ##sequence-region 1.1 1 5742
 1.1	.	gap	935	1034	.	+	.	ID=gap;estimated_length=100;
