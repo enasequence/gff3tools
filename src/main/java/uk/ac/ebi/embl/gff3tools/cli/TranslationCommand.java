@@ -82,7 +82,12 @@ public class TranslationCommand extends AbstractCommand {
                                 inputFilePath);
                         GFF3FileReader gff3Reader = new GFF3FileReader(validationEngine, inputReader, inputFilePath)) {
 
-                    header = gff3Reader.readHeader();
+                    // The file is validated here: keep its ##gff-version, replace or add the
+                    // #!insdc-gff-version with the current one.
+                    GFF3Header submittedHeader = gff3Reader.readHeader();
+                    header = submittedHeader != null
+                            ? submittedHeader.withCurrentInsdcVersion()
+                            : GFF3Header.validated();
                     gff3Reader.read(annotation -> {
                         annotations.add(annotation);
                         validationEngine.logAndClearWarnings();

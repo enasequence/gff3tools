@@ -205,8 +205,12 @@ public class ValidationCommand extends AbstractCommand {
                                 validationEngine.getContext().contains(TranslationState.class)
                                         ? validationEngine.getContext().get(TranslationState.class)
                                         : null;
+                        // The file was validated: keep its ##gff-version, replace or add the
+                        // #!insdc-gff-version with the current one.
+                        GFF3Header outputHeader =
+                                header != null ? header.withCurrentInsdcVersion() : GFF3Header.validated();
                         GFF3File gff3File = new GFF3File(
-                                header,
+                                outputHeader,
                                 gff3Reader.gff3Species,
                                 annotations,
                                 hasRealInputFile ? gff3Reader : null,

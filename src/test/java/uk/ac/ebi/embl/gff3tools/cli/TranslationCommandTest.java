@@ -19,10 +19,14 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import picocli.CommandLine;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Header;
 
 class TranslationCommandTest {
 
@@ -111,6 +115,42 @@ class TranslationCommandTest {
         // Translation attributes should be stripped from features
         assertFalse(
                 content.contains("translation="), "Features should not have translation attribute in gff3-fasta mode");
+    }
+
+    @ParameterizedTest
+    @MethodSource("submittedInsdcLines")
+    void gff3FastaMode_hasOneCurrentInsdcLine_andKeepsSubmittedVersion(String submittedInsdcLines) throws Exception {
+        Path fasta = createFastaFile("seq1");
+        Path gff3 = createGff3File("seq1");
+        Files.writeString(
+                gff3,
+                Files.readString(gff3).replaceFirst("##gff-version 3\n", "##gff-version 3\n" + submittedInsdcLines));
+        Path output = tempDir.resolve("output.gff3");
+
+        int exitCode = executeTranslate(
+                "translate",
+                "--sequence",
+                fasta.toString(),
+                "--translation-mode",
+                "gff3-fasta",
+                "-o",
+                output.toString(),
+                gff3.toString());
+
+        assertEquals(0, exitCode);
+        String content = Files.readString(output);
+        assertEquals(
+                List.of("##gff-version 3", "#!insdc-gff-version " + GFF3Header.INSDC_GFF_VERSION),
+                content.lines().limit(2).toList());
+        assertEquals(
+                1,
+                content.lines().filter(l -> l.startsWith("#!insdc-gff-version")).count(),
+                content);
+    }
+
+    /** Submitted INSDC lines for the replace-or-add rule (TTENA-353): none, an older value, two lines. */
+    static List<String> submittedInsdcLines() {
+        return List.of("", "#!insdc-gff-version 0.4.0\n", "#!insdc-gff-version 0.4.0\n#!insdc-gff-version 1.0.0\n");
     }
 
     @Test
