@@ -48,6 +48,7 @@ public class GFF3FileReader implements AutoCloseable {
     static Pattern RESOLUTION_DIRECTIVE = Pattern.compile("^###$");
     static Pattern TRANSLATION_ID_PATTERN = Pattern.compile("^>(?<translationId>.*)");
     static Pattern COMMENT = Pattern.compile("^#.*$");
+    static Pattern INSDC_VERSION_DIRECTIVE = Pattern.compile("^#!insdc-gff-version\\s+(?<version>\\S+)\\s*$");
 
     BufferedReader bufferedReader;
     int lineCount;
@@ -59,6 +60,8 @@ public class GFF3FileReader implements AutoCloseable {
     ValidationEngine validationEngine;
 
     public GFF3Species gff3Species;
+    // The value of the first #!insdc-gff-version line before the first feature; null if none.
+    private String insdcGffVersion;
     private Long speciesTaxId;
     private final Set<String> processedAccessions;
     // Annotations end at ##FASTA. Once it is reached, only the regions without features are left to
@@ -104,6 +107,12 @@ public class GFF3FileReader implements AutoCloseable {
                 Long taxId = extractTaxId(species);
                 if (taxId != null) {
                     speciesTaxId = taxId;
+                }
+            } else if ((m = INSDC_VERSION_DIRECTIVE.matcher(line)).matches()) {
+                // Recorded, never validated. Only the first one before any feature counts; the
+                // line is usually second, but VERIFY in webin-gff3-stages puts regions above it.
+                if (insdcGffVersion == null && currentAccession == null) {
+                    insdcGffVersion = m.group("version");
                 }
             } else if ((m = SEQUENCE_REGION_DIRECTIVE.matcher(line)).matches()) {
                 // Create directive
@@ -490,6 +499,14 @@ public class GFF3FileReader implements AutoCloseable {
 
     public GFF3Species getSpecies() {
         return gff3Species;
+    }
+
+    /**
+     * The value of the first {@code #!insdc-gff-version} line before the first feature, or null if
+     * there is none. Known once the annotations have been read. The value is not checked.
+     */
+    public String getInsdcGffVersion() {
+        return insdcGffVersion;
     }
 
     private String readLine() throws IOException {
