@@ -33,8 +33,11 @@ import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import picocli.CommandLine;
 import uk.ac.ebi.embl.gff3tools.TestUtils;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Header;
 import uk.ac.ebi.embl.gff3tools.metrics.Gff3ToolsVersion;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationConfig;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationEngine;
@@ -385,6 +388,37 @@ public class ValidationCommandTest {
         assertTrue(rrnaLine.contains("gene=RHD"), "Fix should have propagated gene=RHD onto the rRNA: " + rrnaLine);
     }
 
+    @ParameterizedTest
+    @MethodSource("submittedInsdcLines")
+    void validation_output_hasOneCurrentInsdcLine_andKeepsSubmittedVersion(String submittedInsdcLines)
+            throws Exception {
+        Path gff3 = tempDir.resolve("input.gff3");
+        Files.writeString(
+                gff3,
+                "##gff-version 3\n"
+                        + submittedInsdcLines
+                        + "##sequence-region BN000065.1 1 315242\n"
+                        + "BN000065.1\t.\tgene\t1\t315242\t.\t+\t.\tID=gene_RHD;gene=RHD;\n");
+        Path outputFile = tempDir.resolve("output.gff3");
+
+        int exitCode = executeValidation("validation", gff3.toString(), outputFile.toString());
+
+        assertEquals(0, exitCode);
+        String content = Files.readString(outputFile);
+        assertEquals(
+                List.of("##gff-version 3", "#!insdc-gff-version " + GFF3Header.INSDC_GFF_VERSION),
+                content.lines().limit(2).toList());
+        assertEquals(
+                1,
+                content.lines().filter(l -> l.startsWith("#!insdc-gff-version")).count(),
+                content);
+    }
+
+    /** Submitted INSDC lines for the replace-or-add rule (TTENA-353): none, an older value, two lines. */
+    static List<String> submittedInsdcLines() {
+        return List.of("", "#!insdc-gff-version 0.4.0\n", "#!insdc-gff-version 0.4.0\n#!insdc-gff-version 1.0.0\n");
+    }
+
     @Test
     void validation_reportOnlyDefault_noOutputArgument_noFileWritten() throws Exception {
         Path gff3 = tempDir.resolve("input.gff3");
@@ -411,7 +445,9 @@ public class ValidationCommandTest {
 
         assertEquals(0, exitCode, "Header-only file with output should not throw");
         assertTrue(Files.exists(outputFile), "Output file should be created");
-        assertEquals("##gff-version 3\n", Files.readString(outputFile));
+        assertEquals(
+                "##gff-version 3\n#!insdc-gff-version " + GFF3Header.INSDC_GFF_VERSION + "\n",
+                Files.readString(outputFile));
     }
 
     @Test
@@ -425,7 +461,9 @@ public class ValidationCommandTest {
         int exitCode = executeValidation("validation", gff3Gz.toString(), outputFile.toString());
 
         assertEquals(0, exitCode, "Gzipped input should be transparently decompressed");
-        assertEquals("##gff-version 3\n", Files.readString(outputFile));
+        assertEquals(
+                "##gff-version 3\n#!insdc-gff-version " + GFF3Header.INSDC_GFF_VERSION + "\n",
+                Files.readString(outputFile));
     }
 
     @Test

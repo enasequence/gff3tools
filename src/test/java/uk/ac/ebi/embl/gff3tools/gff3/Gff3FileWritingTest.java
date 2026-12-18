@@ -44,6 +44,8 @@ import uk.ac.ebi.embl.flatfile.reader.embl.EmblEntryReader;
 import uk.ac.ebi.embl.gff3tools.TestUtils;
 import uk.ac.ebi.embl.gff3tools.exception.ValidationException;
 import uk.ac.ebi.embl.gff3tools.fftogff3.GFF3FileFactory;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Header;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Species;
 import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3FileReader;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationEngine;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationEngineBuilder;
@@ -803,5 +805,25 @@ public class Gff3FileWritingTest {
     private static String featureLinesOf(String output) {
         int marker = output.indexOf("##FASTA");
         return marker < 0 ? output : output.substring(0, marker);
+    }
+
+    @Test
+    @DisplayName("the INSDC line comes right after ##gff-version, before ##species")
+    void writesInsdcLineSecond() throws Exception {
+        GFF3File gff3File = GFF3File.builder()
+                .header(new GFF3Header("3.1.26", "0.5.1-ena"))
+                .species(new GFF3Species("http://example.org?name=Homo sapiens"))
+                .annotations(List.of())
+                .build();
+        StringWriter writer = new StringWriter();
+
+        gff3File.writeGFF3String(writer);
+
+        assertEquals(
+                List.of(
+                        "##gff-version 3.1.26",
+                        "#!insdc-gff-version 0.5.1-ena",
+                        "##species http://example.org?name=Homo sapiens"),
+                writer.toString().lines().toList());
     }
 }

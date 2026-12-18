@@ -35,9 +35,6 @@ import uk.ac.ebi.embl.gff3tools.validation.provider.TranslationState;
  */
 public class GFF3FileFactory {
 
-    /** The GFF3 specification version written into every document this factory builds. */
-    private static final String HEADER_VERSION = "3.1.26";
-
     private final ValidationEngine engine;
 
     /**
@@ -76,7 +73,7 @@ public class GFF3FileFactory {
      */
     public GFF3File from(EmblEntryReader entryReader, MasterMetadata masterMetadata, Consumer<Entry> entryObserver)
             throws ValidationException, ReadException {
-        GFF3Header header = new GFF3Header(HEADER_VERSION);
+        GFF3Header header = GFF3Header.validated();
         GFF3Species species = null;
         List<GFF3Annotation> annotations = new ArrayList<>();
         GFF3DirectivesFactory directivesFactory = new GFF3DirectivesFactory();
@@ -125,9 +122,15 @@ public class GFF3FileFactory {
      *   <li>{@code existingTranslationFilePathFallback}.
      * </ol>
      *
+     * <p>The header carries the source's {@code #!insdc-gff-version} as it is, unchecked, or none
+     * when the source has none: splitting a document doesn't validate it, so it doesn't change the
+     * INSDC version either. To write a document that was validated, pass the header to
+     * {@link #fromAnnotationAndReader(GFF3Header, List, GFF3FileReader, boolean, Optional)}.
+     *
      * @param annotations the annotations the document contains; may be a subset of the reader's
-     * @param gff3FileReader the reader those annotations came from; supplies {@code ##species}, the
-     *     validation context, parsing warnings and the source {@code ##FASTA}
+     * @param gff3FileReader the reader those annotations came from, after it has read them;
+     *     supplies {@code ##species}, {@code #!insdc-gff-version}, the validation context, parsing
+     *     warnings and the source {@code ##FASTA}
      * @param appendTranslationFasta whether to write translations at all; {@code false} gives a
      *     features-only document
      * @param existingTranslationFilePathFallback a translation FASTA, used only when the sources
@@ -139,6 +142,28 @@ public class GFF3FileFactory {
             GFF3FileReader gff3FileReader,
             boolean appendTranslationFasta,
             Optional<Path> existingTranslationFilePathFallback) {
+        return fromAnnotationAndReader(
+                new GFF3Header(GFF3Header.DEFAULT_VERSION, gff3FileReader.getInsdcGffVersion()),
+                annotations,
+                gff3FileReader,
+                appendTranslationFasta,
+                existingTranslationFilePathFallback);
+    }
+
+    /**
+     * As {@link #fromAnnotationAndReader(List, GFF3FileReader, boolean, Optional)}, with the given
+     * header instead of one carrying the source's {@code #!insdc-gff-version}. For a document that
+     * was validated, pass {@link GFF3Header#validated()}: the source's INSDC version, if any, is
+     * replaced by the current one.
+     *
+     * @param header the document's {@code ##gff-version} and {@code #!insdc-gff-version} lines
+     */
+    public static GFF3File fromAnnotationAndReader(
+            GFF3Header header,
+            List<GFF3Annotation> annotations,
+            GFF3FileReader gff3FileReader,
+            boolean appendTranslationFasta,
+            Optional<Path> existingTranslationFilePathFallback) {
 
         TranslationState translationState =
                 gff3FileReader.getValidationEngine().getContext().contains(TranslationState.class)
@@ -146,7 +171,7 @@ public class GFF3FileFactory {
                         : null;
 
         return GFF3File.builder()
-                .header(new GFF3Header(HEADER_VERSION))
+                .header(header)
                 .species(gff3FileReader.gff3Species)
                 .annotations(annotations)
                 .gff3Reader(gff3FileReader)

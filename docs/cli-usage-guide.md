@@ -527,6 +527,23 @@ $GFF3TOOLS validation \
 
 ---
 
+## INSDC GFF3 version line (`#!insdc-gff-version`)
+
+Every GFF3 file gff3tools writes after validating has a `#!insdc-gff-version` line on line 2,
+straight after `##gff-version`:
+
+- `conversion` from EMBL, FASTA or TSV to GFF3;
+- `validation` with an output argument;
+- `translate` in the default `gff3-fasta` mode.
+
+The value is the current INSDC GFF3 version, kept in `GFF3Header.INSDC_GFF_VERSION`
+([GFF3Header.java](../src/main/java/uk/ac/ebi/embl/gff3tools/gff3/directives/GFF3Header.java)).
+If the input already has `#!insdc-gff-version` lines, wherever they are, the output has one line
+with the current value instead. `validation` and `translate` keep the input's `##gff-version`;
+`conversion` writes its own.
+
+---
+
 ## Memory
 
 For large files, increase the JVM heap with `-Xmx`:

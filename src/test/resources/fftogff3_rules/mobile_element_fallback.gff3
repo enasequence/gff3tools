@@ -1,3 +1,4 @@
 ##gff-version 3.1.26
+#!insdc-gff-version 0.5.1-ena
 ##sequence-region TEST02.1 1 5000
 TEST02.1	.	mobile_genetic_element	100	500	.	+	.	ID=mobile_genetic_element;mobile_element_type=unknown_type%3Afoo;

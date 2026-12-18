@@ -68,7 +68,7 @@ public class FastaToGff3Converter implements Converter {
         // shared FileSequenceSource.
         List<GFF3Annotation> annotations = buildAnnotations();
 
-        GFF3Header header = new GFF3Header(GFF3Header.DEFAULT_VERSION);
+        GFF3Header header = GFF3Header.validated();
         GFF3File file =
                 GFF3File.builder().header(header).annotations(annotations).build();
 

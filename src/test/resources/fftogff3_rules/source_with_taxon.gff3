@@ -1,3 +1,4 @@
 ##gff-version 3.1.26
+#!insdc-gff-version 0.5.1-ena
 ##species https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=9606
 ##sequence-region TEST01.1 1 588788

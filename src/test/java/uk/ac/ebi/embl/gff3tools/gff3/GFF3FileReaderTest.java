@@ -12,6 +12,7 @@ package uk.ac.ebi.embl.gff3tools.gff3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -159,6 +160,89 @@ public class GFF3FileReaderTest {
 
         // annotated ones in file order, then the featureless ones sorted by accession
         assertEquals(List.of("ACC1.1:1", "ACC3.1:1", "ACC2.1:0", "ACC4.1:0"), annotations);
+    }
+
+    private static final String INSDC_TEST_REGIONS = "##sequence-region ACC1.1 1 24\n"
+            + "ACC1.1\tENA\tgene\t1\t12\t.\t+\t.\tID=gene1\n"
+            + "##sequence-region ACC2.1 1 40\n"
+            + "ACC2.1\tENA\tgene\t1\t20\t.\t+\t.\tID=gene2\n";
+
+    /** Reads {@code gff3Content} with a fail-fast engine and returns the reader's INSDC version. */
+    private String readInsdcGffVersion(String gff3Content, List<String> annotations) throws Exception {
+        try (GFF3FileReader gff3Reader = new GFF3FileReader(
+                getValidationEngineFailFast(), new StringReader(gff3Content), Path.of("input.gff3"))) {
+            GFF3Header header = gff3Reader.readHeader();
+            assertEquals("3", header.version());
+            gff3Reader.read(annotation -> annotations.add(
+                    annotation.getAccession() + ":" + annotation.getFeatures().size()));
+            return gff3Reader.getInsdcGffVersion();
+        }
+    }
+
+    @Test
+    void insdcGffVersion_onLineTwo_isRecorded_andAnnotationsAreReadAsWithout() throws Exception {
+        List<String> withLine = new ArrayList<>();
+        List<String> withoutLine = new ArrayList<>();
+
+        String version =
+                readInsdcGffVersion("##gff-version 3\n#!insdc-gff-version 0.5.1-ena\n" + INSDC_TEST_REGIONS, withLine);
+        readInsdcGffVersion("##gff-version 3\n" + INSDC_TEST_REGIONS, withoutLine);
+
+        assertEquals("0.5.1-ena", version);
+        assertEquals(List.of("ACC1.1:1", "ACC2.1:1"), withLine);
+        assertEquals(withoutLine, withLine);
+    }
+
+    @Test
+    void insdcGffVersion_belowSequenceRegions_isRecorded() throws Exception {
+        // the shape VERIFY in webin-gff3-stages leaves: regions inserted right after line 1
+        String version = readInsdcGffVersion(
+                "##gff-version 3\n"
+                        + "##sequence-region ACC3.1 1 30\n"
+                        + "#!insdc-gff-version 0.5.1-ena\n"
+                        + INSDC_TEST_REGIONS,
+                new ArrayList<>());
+
+        assertEquals("0.5.1-ena", version);
+    }
+
+    @Test
+    void insdcGffVersion_missing_isNull() throws Exception {
+        assertNull(readInsdcGffVersion("##gff-version 3\n" + INSDC_TEST_REGIONS, new ArrayList<>()));
+    }
+
+    @Test
+    void insdcGffVersion_twoLines_firstWins() throws Exception {
+        String version = readInsdcGffVersion(
+                "##gff-version 3\n#!insdc-gff-version 0.5.1-ena\n#!insdc-gff-version 1.0.0\n" + INSDC_TEST_REGIONS,
+                new ArrayList<>());
+
+        assertEquals("0.5.1-ena", version);
+    }
+
+    @Test
+    void insdcGffVersion_anyValue_isRecordedUnchecked() throws Exception {
+        String version = readInsdcGffVersion(
+                "##gff-version 3\n#!insdc-gff-version not-a-version\n" + INSDC_TEST_REGIONS, new ArrayList<>());
+
+        assertEquals("not-a-version", version);
+    }
+
+    @Test
+    void insdcGffVersion_afterFirstFeature_isIgnored() throws Exception {
+        List<String> annotations = new ArrayList<>();
+
+        String version = readInsdcGffVersion(
+                "##gff-version 3\n"
+                        + "##sequence-region ACC1.1 1 24\n"
+                        + "ACC1.1\tENA\tgene\t1\t12\t.\t+\t.\tID=gene1\n"
+                        + "#!insdc-gff-version 0.5.1-ena\n"
+                        + "##sequence-region ACC2.1 1 40\n"
+                        + "ACC2.1\tENA\tgene\t1\t20\t.\t+\t.\tID=gene2\n",
+                annotations);
+
+        assertNull(version);
+        assertEquals(List.of("ACC1.1:1", "ACC2.1:1"), annotations);
     }
 
     @Test

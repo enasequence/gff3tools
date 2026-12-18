@@ -99,7 +99,7 @@ public class TSVToGFF3Converter implements Converter {
     public void convert(BufferedReader reader, BufferedWriter writer)
             throws ReadException, WriteException, ValidationException {
 
-        GFF3Header header = new GFF3Header(GFF3Header.DEFAULT_VERSION);
+        GFF3Header header = GFF3Header.validated();
         GFF3Species species = null;
         List<GFF3Annotation> annotations = new ArrayList<>();
 
