@@ -34,6 +34,7 @@ import org.junit.jupiter.api.io.TempDir;
 import uk.ac.ebi.embl.gff3tools.TestUtils;
 import uk.ac.ebi.embl.gff3tools.exception.ReadException;
 import uk.ac.ebi.embl.gff3tools.fftogff3.GFF3FileFactory;
+import uk.ac.ebi.embl.gff3tools.gff3.directives.GFF3Header;
 import uk.ac.ebi.embl.gff3tools.gff3.reader.GFF3FileReader;
 import uk.ac.ebi.embl.gff3tools.tsvconverter.TSVToGFF3Converter;
 import uk.ac.ebi.embl.gff3tools.validation.ValidationEngine;
@@ -320,6 +321,95 @@ public class Gff3FileRegroupingTest {
                             Map.of("violations.gff3", List.of("ACC1.1")),
                             engine)
                     .get("violations.gff3");
+        }
+    }
+
+    @Nested
+    @DisplayName("carrying the source's #!insdc-gff-version (TTENA-353)")
+    class InsdcGffVersion {
+
+        private static final String REGIONS = "##sequence-region ACC1.1 1 1000\n"
+                + "ACC1.1\t.\tgene\t1\t99\t.\t+\t.\tID=gene_1\n"
+                + "##sequence-region ACC2.1 1 1000\n"
+                + "ACC2.1\t.\tgene\t1\t99\t.\t+\t.\tID=gene_2\n";
+
+        private static final Map<String, List<String>> ONE_EACH = Map.of(
+                "ACC1_1.gff3", List.of("ACC1.1"),
+                "ACC2_1.gff3", List.of("ACC2.1"));
+
+        @Test
+        @DisplayName("every document gets the source's value on line 2, unchecked")
+        void carriesTheSourceValue() throws Exception {
+            // not the current INSDC version: the splitter must copy it, not stamp its own
+            Path source = sourceWith("##gff-version 3\n#!insdc-gff-version 0.4.0\n" + REGIONS);
+
+            for (Path document : writeGroups(source, ONE_EACH).values()) {
+                assertEquals(
+                        List.of("##gff-version " + GFF3Header.DEFAULT_VERSION, "#!insdc-gff-version 0.4.0"),
+                        firstTwoLines(document));
+                assertEquals(1, countOf(Files.readString(document), "#!insdc-gff-version"));
+            }
+        }
+
+        @Test
+        @DisplayName("a value below the sequence regions, as VERIFY leaves it, is written back on line 2")
+        void movesTheLineBackToLineTwo() throws Exception {
+            Path source = sourceWith("##gff-version 3\n"
+                    + "##sequence-region ACC3.1 1 500\n"
+                    + "#!insdc-gff-version 0.5.1-ena\n"
+                    + REGIONS);
+
+            for (Path document : writeGroups(source, ONE_EACH).values()) {
+                assertEquals(
+                        List.of("##gff-version " + GFF3Header.DEFAULT_VERSION, "#!insdc-gff-version 0.5.1-ena"),
+                        firstTwoLines(document));
+                assertEquals(1, countOf(Files.readString(document), "#!insdc-gff-version"));
+            }
+        }
+
+        @Test
+        @DisplayName("a source without the line gives documents without it")
+        void writesNoLineWhenTheSourceHasNone() throws Exception {
+            Path source = sourceWith("##gff-version 3\n" + REGIONS);
+
+            for (Path document : writeGroups(source, ONE_EACH).values()) {
+                assertFalse(Files.readString(document).contains("#!insdc-gff-version"));
+            }
+        }
+
+        @Test
+        @DisplayName("the overload with a header writes that header, replacing the source's value")
+        void overloadWritesTheGivenHeader() throws Exception {
+            Path source = sourceWith("##gff-version 3\n#!insdc-gff-version 0.4.0\n" + REGIONS);
+            StringWriter writer = new StringWriter();
+
+            try (BufferedReader text = Files.newBufferedReader(source);
+                    GFF3FileReader reader = new GFF3FileReader(readOnlyEngine(), text, source)) {
+                reader.readHeader();
+                List<GFF3Annotation> annotations = new ArrayList<>();
+                reader.read(annotations::add);
+                GFF3FileFactory.fromAnnotationAndReader(
+                                GFF3Header.validated(), annotations, reader, true, Optional.empty())
+                        .writeGFF3String(writer);
+            }
+
+            String document = writer.toString();
+            assertEquals(
+                    List.of(
+                            "##gff-version " + GFF3Header.DEFAULT_VERSION,
+                            "#!insdc-gff-version " + GFF3Header.INSDC_GFF_VERSION),
+                    document.lines().limit(2).toList());
+            assertEquals(1, countOf(document, "#!insdc-gff-version"));
+        }
+
+        private Path sourceWith(String content) throws Exception {
+            Path source = tempDir.resolve("insdc-source.gff3");
+            Files.writeString(source, content);
+            return source;
+        }
+
+        private static List<String> firstTwoLines(Path document) throws Exception {
+            return Files.readString(document).lines().limit(2).toList();
         }
     }
 
